@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="theme-color" content="#00a884" />
+  <meta name="description" content="NovaChat Web — End-to-end encrypted messaging synced live with NovaChat Android." />
+  <title>NovaChat Web</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icon-512.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="offline-banner" class="offline-banner hidden"></div>
+
+  <!-- ==================== AUTH SCREEN ==================== -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-brand">
+          <img src="./icon-512.png" alt="NovaChat" />
+          <div>
+            <h1 id="auth-app-name">NovaChat</h1>
+            <p id="auth-tagline"></p>
+          </div>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button id="auth-lang-btn" class="icon-btn" type="button" title="Language">🌐</button>
+          <button id="auth-theme-btn" class="icon-btn" type="button" title="Theme">☀️</button>
+        </div>
+      </div>
+
+      <p id="auth-subtitle" class="auth-subtitle"></p>
+
+      <div class="auth-tabs">
+        <button id="auth-tab-login" class="auth-tab active" type="button"></button>
+        <button id="auth-tab-register" class="auth-tab" type="button"></button>
+      </div>
+
+      <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+      <form id="auth-form" autocomplete="on">
+        <div id="auth-name-field" class="field hidden">
+          <label for="auth-name-input" id="lbl-auth-name"></label>
+          <input id="auth-name-input" class="input" type="text" autocomplete="name" />
+        </div>
+        <div class="field">
+          <label for="auth-email-input" id="lbl-auth-email"></label>
+          <input id="auth-email-input" class="input" type="email" required autocomplete="email" dir="ltr" />
+        </div>
+        <div class="field">
+          <label for="auth-password-input" id="lbl-auth-password"></label>
+          <input id="auth-password-input" class="input" type="password" required minlength="6" autocomplete="current-password" dir="ltr" />
+        </div>
+        <div id="auth-phone-field" class="field hidden">
+          <label for="auth-phone-input" id="lbl-auth-phone"></label>
+          <input id="auth-phone-input" class="input" type="tel" autocomplete="tel" dir="ltr" />
+        </div>
+
+        <button id="auth-submit-btn" class="btn btn-primary btn-full" type="submit"></button>
+      </form>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+        <button id="auth-reset-btn" class="btn btn-ghost" type="button" style="min-height:36px;padding:0 6px;font-size:12.5px;"></button>
+      </div>
+
+      <div class="auth-divider" id="auth-or"></div>
+
+      <button id="auth-google-btn" class="btn btn-secondary btn-full" type="button">
+        <span>G</span>
+        <span id="lbl-google-btn"></span>
+      </button>
+
+      <div class="auth-footer-links">
+        <span id="auth-encrypted-footer"></span>
+        <a id="auth-privacy-link" href="https://eyad30945-cloud.github.io/novachat-privacy/" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== MAIN APP SHELL ==================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <header class="sidebar-header">
+        <button id="open-settings-btn" class="me-chip" type="button">
+          <span id="me-avatar" class="avatar sm"></span>
+          <span>
+            <span id="me-name" class="me-name" style="display:block;"></span>
+            <span id="me-code" class="me-code" dir="ltr"></span>
+          </span>
+        </button>
+        <div class="header-actions">
+          <button id="open-requests-btn" class="icon-btn" type="button">
+            <span>🔔</span>
+            <span id="requests-badge" class="badge hidden">0</span>
+          </button>
+          <button id="open-ai-btn" class="icon-btn" type="button">✨</button>
+          <button id="open-new-chat-btn" class="icon-btn" type="button">➕</button>
+        </div>
+      </header>
+
+      <div class="sidebar-search">
+        <input id="sidebar-search-input" type="search" />
+      </div>
+
+      <nav class="sidebar-tabs" aria-label="Primary tabs">
+        <button id="tab-chats" class="sidebar-tab active" type="button"></button>
+        <button id="tab-channels" class="sidebar-tab" type="button"></button>
+        <button id="tab-calls" class="sidebar-tab" type="button"></button>
+      </nav>
+
+      <!-- Moments strip (shown on Chats tab) -->
+      <div id="moments-strip" class="moments-strip"></div>
+
+      <!-- Folder chips (shown on Chats tab) -->
+      <div id="folder-chips" class="folder-chips"></div>
+
+      <!-- Scrollable list -->
+      <div id="sidebar-list" class="sidebar-list"></div>
+
+      <!-- Sidebar footer -->
+      <div class="sidebar-footer-actions">
+        <button id="sidebar-new-group-btn" class="btn btn-secondary" type="button" style="flex:1;min-height:38px;font-size:12.5px;"></button>
+        <button id="sidebar-new-channel-btn" class="btn btn-secondary" type="button" style="flex:1;min-height:38px;font-size:12.5px;"></button>
+      </div>
+    </aside>
+
+    <!-- Main Content Pane -->
+    <main class="main-pane">
+      <!-- Empty state -->
+      <div id="empty-state" class="empty-state">
+        <img src="./icon-512.png" alt="NovaChat" />
+        <h2 id="empty-title"></h2>
+        <p id="empty-subtitle"></p>
+        <div id="empty-e2ee" class="empty-e2ee"></div>
+      </div>
+
+      <!-- Active Chat View -->
+      <div id="chat-view" class="chat-view hidden">
+        <header class="chat-header">
+          <button id="chat-back-btn" class="icon-btn mobile-back" type="button">↩</button>
+          <div id="chat-header-info" class="chat-header-info" style="cursor:pointer;">
+            <span id="chat-avatar" class="avatar sm"></span>
+            <div class="chat-header-text">
+              <div id="chat-title" class="chat-header-title"></div>
+              <div id="chat-subtitle" class="chat-header-subtitle"></div>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button id="chat-safety-btn" class="icon-btn" type="button" title="Safety Number">🔒</button>
+            <button id="chat-pin-btn" class="icon-btn" type="button" title="Pin">📌</button>
+            <button id="chat-archive-btn" class="icon-btn" type="button" title="Archive">📦</button>
+          </div>
+        </header>
+
+        <div id="messages-container" class="messages-container"></div>
+
+        <div id="context-bar" class="context-bar hidden">
+          <div class="context-bar-text">
+            <div id="context-bar-title" class="context-bar-title"></div>
+            <div id="context-bar-preview" class="context-bar-preview"></div>
+          </div>
+          <button id="context-bar-close" class="icon-btn" type="button" style="min-width:36px;min-height:36px;width:36px;height:36px;">✕</button>
+        </div>
+
+        <form id="composer" class="composer">
+          <input id="file-input" type="file" class="hidden" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.txt,.zip" />
+          <button id="attach-btn" class="icon-btn" type="button">📎</button>
+          <input id="message-input" type="text" autocomplete="off" />
+          <div id="recording-indicator" class="recording-indicator hidden">
+            <span class="recording-dot"></span>
+            <span id="recording-timer">00:00</span>
+            <button id="cancel-record-btn" class="btn btn-secondary" type="button" style="min-height:34px;padding:0 10px;font-size:12px;"></button>
+          </div>
+          <button id="voice-btn" class="icon-btn" type="button">🎤</button>
+          <button id="send-btn" class="icon-btn composer-send" type="submit">➤</button>
+        </form>
+        <div id="admin-only-bar" class="hidden" style="padding:12px;text-align:center;font-size:13px;color:var(--text-secondary);background:var(--bg-panel);border-top:1px solid var(--border);"></div>
+      </div>
+
+      <!-- Active Channel View -->
+      <div id="channel-view" class="chat-view hidden">
+        <header class="chat-header">
+          <button id="channel-back-btn" class="icon-btn mobile-back" type="button">↩</button>
+          <div class="chat-header-info">
+            <span id="channel-avatar" class="avatar sm"></span>
+            <div class="chat-header-text">
+              <div id="channel-title" class="chat-header-title"></div>
+              <div id="channel-subtitle" class="chat-header-subtitle"></div>
+            </div>
+          </div>
+          <button id="channel-sub-btn" class="btn btn-primary" type="button" style="min-height:36px;padding:0 14px;font-size:12.5px;"></button>
+        </header>
+
+        <div id="channel-posts-container" class="messages-container"></div>
+
+        <form id="channel-composer" class="composer hidden">
+          <input id="channel-post-input" type="text" autocomplete="off" />
+          <button id="channel-post-send" class="btn btn-primary" type="submit" style="min-height:42px;"></button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL ROOT ==================== -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-title"></h3>
+        <button id="modal-close-btn" class="icon-btn" type="button" style="min-width:38px;min-height:38px;width:38px;height:38px;">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer hidden"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

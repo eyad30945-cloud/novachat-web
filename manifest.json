@@ -1,0 +1,19 @@
+{
+  "name": "NovaChat Web",
+  "short_name": "NovaChat",
+  "description": "End-to-end encrypted messaging synced live with NovaChat Android.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b141a",
+  "theme_color": "#00a884",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
