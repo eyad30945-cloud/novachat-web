@@ -33,11 +33,15 @@ import {
   toggleMessageReaction,
   toggleMessageStar,
   toggleMessagePin,
+  toggleMessageImportant,
+  setDisappearingDuration,
+  subscribeAiUsage,
   deleteMessageForMe,
   deleteMessageForEveryone,
   uploadEncryptedMediaBlob,
   resolveStorageMediaUrl,
   subscribeIncomingRequests,
+  respondToContactRequest,
   subscribeMoments,
   subscribePublicChannels,
   subscribeMyChannels,
@@ -99,6 +103,18 @@ import {
   openVaultPinModal,
   openAddFolderModal
 } from "./parity-modals.js";
+import {
+  buildLiveAiBalanceBarEl,
+  buildEmojiPickerPopover,
+  buildAttachmentSheet,
+  openRealCameraModal,
+  openDisappearingTimerModal,
+  openStarredMessagesModal,
+  openInChatSearchModal,
+  openMessageInfoModal,
+  exportChatAsTxt,
+  isReadablePlainText
+} from "./composer-extras.js";
 
 const CUSTOM_FOLDERS_KEY = "novachat_custom_folders";
 
@@ -156,7 +172,13 @@ const state = {
   recordCancelled: false,
   qrSessionToken: "",
   qrPairingCode: "",
-  qrApproved: null
+  qrApproved: null,
+  aiQuota: null,
+  aiBalanceExpanded: false,
+  chatAiBalanceExpanded: false,
+  moreMenuOpen: false,
+  emojiOpen: false,
+  attachOpen: false
 };
 
 let t = createTranslator(state.lang);
@@ -301,7 +323,9 @@ function applyTranslations() {
 
   const isEn = state.lang === "en";
   setPlaceholder("sidebar-search-input", t("searchPlaceholder"));
-  setText("smart-search-banner-label", isEn ? "Smart Search (Media, Links, Files, Starred)" : "البحث الذكي (الوسائط والروابط والملفات والمميزة)");
+  setText("smart-search-banner-label", isEn ? "Try AI Semantic Smart Search" : "جرب البحث الذكي بالذكاء الاصطناعي (Smart Search)");
+  setText("quick-ai-pill-label", isEn ? "Nova AI" : "الذكاء الاصطناعي");
+  setText("quick-notes-pill-label", isEn ? "My Notes" : "دردشة مع نفسي");
   setText("tab-chats", t("tabChats"));
   setText("tab-groups", isEn ? "Groups" : "المجموعات");
   setText("tab-calls", t("tabCalls"));
@@ -521,13 +545,15 @@ function bindUserStreams(uid) {
     subscribeIncomingRequests(uid, (reqs) => {
       state.requests = reqs;
       const badge = $("requests-badge");
-      if (!badge) return;
-      if (reqs.length > 0) {
-        badge.textContent = String(reqs.length);
-        badge.classList.remove("hidden");
-      } else {
-        badge.classList.add("hidden");
+      if (badge) {
+        if (reqs.length > 0) {
+          badge.textContent = String(reqs.length);
+          badge.classList.remove("hidden");
+        } else {
+          badge.classList.add("hidden");
+        }
       }
+      renderInlineRequestsCard();
     })
   );
 
@@ -579,6 +605,13 @@ function bindUserStreams(uid) {
       if (state.activeTab === "calls") renderSidebarList();
     })
   );
+
+  unsubs.push(
+    subscribeAiUsage(uid, (quota) => {
+      state.aiQuota = quota;
+      renderLiveAiBalanceBars();
+    })
+  );
 }
 
 function renderProfileHeader() {
@@ -596,6 +629,91 @@ function renderProfileHeader() {
   setText("me-code", state.myInviteCode);
 }
 
+const DEFAULT_ANDROID_FOLDERS = [
+  ["all", "الكل", "All"],
+  ["unread", "غير مقروءة", "Unread"],
+  ["archived", "المؤرشفة", "Archived"],
+  ["cat:العائلة", "العائلة", "Family"],
+  ["cat:الأصدقاء", "الأصدقاء", "Friends"],
+  ["cat:العمل", "العمل", "Work"],
+  ["cat:الدراسة", "الدراسة", "Study"]
+];
+
+function renderInlineRequestsCard() {
+  const slot = $("inline-requests-slot");
+  if (!slot) return;
+  clear(slot);
+  const show = state.activeTab === "chats" && state.activeFolder === "all" && !state.searchQuery.trim() && state.requests.length > 0;
+  slot.classList.toggle("hidden", !show);
+  if (!show) return;
+  const isEn = state.lang === "en";
+  const card = el("div", { class: "inline-requests-card" },
+    el("div", { class: "inline-requests-title", text: isEn ? `Chat Requests (${state.requests.length})` : `طلبات المراسلة الواردة (${state.requests.length})` })
+  );
+  for (const req of state.requests) {
+    card.appendChild(
+      el("div", { class: "inline-request-row" },
+        makeAvatarEl({ name: req.fromUserName || "U", color: pickAvatarColor(req.fromUserId || "u"), sizeClass: "sm" }),
+        el("div", { style: { flex: "1", minWidth: "0" } },
+          el("div", { style: { fontWeight: "700", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, text: req.fromUserName || "NovaChat User" })
+        ),
+        el("div", { class: "inline-request-actions" },
+          el("button", {
+            class: "btn btn-primary btn-xs",
+            type: "button",
+            text: isEn ? "Accept" : "قبول",
+            onclick: async () => {
+              try {
+                await respondToContactRequest(req, state.myProfile, true);
+                showToast(isEn ? "Request accepted" : "تم قبول الطلب");
+              } catch {
+                showToast(t("errorGeneric"));
+              }
+            }
+          }),
+          el("button", {
+            class: "btn btn-secondary btn-xs",
+            type: "button",
+            text: isEn ? "Decline" : "رفض",
+            onclick: async () => {
+              try {
+                await respondToContactRequest(req, state.myProfile, false);
+              } catch {
+                showToast(t("errorGeneric"));
+              }
+            }
+          })
+        )
+      )
+    );
+  }
+  slot.appendChild(card);
+}
+
+function renderArchivedBanner(archivedCount) {
+  const slot = $("archived-banner-slot");
+  if (!slot) return;
+  clear(slot);
+  const show = state.activeTab === "chats" && state.activeFolder === "all" && archivedCount > 0;
+  slot.classList.toggle("hidden", !show);
+  if (!show) return;
+  const isEn = state.lang === "en";
+  slot.appendChild(
+    el("button", {
+      type: "button",
+      class: "archived-banner-row",
+      onclick: () => {
+        state.activeFolder = "archived";
+        renderTabsAndFolders();
+        renderSidebarList();
+      }
+    },
+    svgIcon("archive", { size: 20 }),
+    el("span", { text: isEn ? "Archived chats" : "المحادثات المؤرشفة" }),
+    el("span", { class: "archived-count", text: String(archivedCount) }))
+  );
+}
+
 function renderTabsAndFolders() {
   const isEn = state.lang === "en";
   const uid = state.myProfile?.userId || "";
@@ -604,8 +722,11 @@ function renderTabsAndFolders() {
   $("tab-calls")?.classList.toggle("active", state.activeTab === "calls");
   $("tab-channels")?.classList.toggle("active", state.activeTab === "channels");
 
-  $("moments-strip")?.classList.toggle("hidden", state.activeTab !== "chats");
+  const showQuick = state.activeTab === "chats" && state.activeFolder === "all" && !state.searchQuery.trim();
+  $("moments-strip")?.classList.toggle("hidden", state.activeTab !== "chats" || Boolean(state.searchQuery.trim()));
   $("folder-chips")?.classList.toggle("hidden", state.activeTab !== "chats");
+  $("pinned-quick-bubbles")?.classList.toggle("hidden", !showQuick);
+
   const actionRow = $("tab-action-row");
   if (actionRow) {
     actionRow.classList.toggle("hidden", state.activeTab !== "groups" && state.activeTab !== "channels");
@@ -632,7 +753,7 @@ function renderTabsAndFolders() {
         svgIcon("hub", { size: 20 }),
         el("div", { style: { minWidth: "0" } },
           el("div", { class: "action-card-title", text: isEn ? "Communities" : "المجتمعات" }),
-          el("div", { class: "action-card-sub", text: isEn ? `${state.myCommunities.length} joined` : `${state.myCommunities.length} مشترك` })
+          el("div", { class: "action-card-sub", text: isEn ? `${state.myCommunities.length} hubs` : `${state.myCommunities.length} مجتمع` })
         ))
       );
     } else if (state.activeTab === "channels") {
@@ -677,6 +798,8 @@ function renderTabsAndFolders() {
     fab.title = label;
     fab.setAttribute("aria-label", label);
     fab.classList.toggle("hidden", state.activeTab === "calls");
+    clear(fab);
+    fab.appendChild(svgIcon(state.activeTab === "channels" ? "megaphone" : "chat", { size: 22 }));
   }
 
   const chipsEl = $("folder-chips");
@@ -684,18 +807,22 @@ function renderTabsAndFolders() {
   clear(chipsEl);
 
   const visibleConvs = state.conversations.filter((c) => !(c.lockedByIds || []).includes(uid));
-  const unreadCount = visibleConvs.filter(
-    (c) => !(c.archivedByIds || []).includes(uid) && ((c.unreadCount || {})[uid] || 0) > 0
-  ).length;
+  const nonArchived = visibleConvs.filter((c) => !(c.archivedByIds || []).includes(uid));
+  const unreadTotal = nonArchived.filter((c) => ((c.unreadCount || {})[uid] || 0) > 0).length;
   const archivedCount = visibleConvs.filter((c) => (c.archivedByIds || []).includes(uid)).length;
 
-  const builtIn = [
-    ["all", t("folderAll")],
-    ["unread", unreadCount > 0 ? `${t("folderUnread")} (${unreadCount})` : t("folderUnread")],
-    ["archived", archivedCount > 0 ? `${t("folderArchived")} (${archivedCount})` : t("folderArchived")]
-  ];
+  renderArchivedBanner(archivedCount);
 
-  for (const [id, label] of builtIn) {
+  for (const [id, labelAr, labelEn] of DEFAULT_ANDROID_FOLDERS) {
+    const base = isEn ? labelEn : labelAr;
+    let label = base;
+    if (id === "unread" && unreadTotal > 0) label = `${base} (${unreadTotal})`;
+    else if (id === "archived" && archivedCount > 0) label = `${base} (${archivedCount})`;
+    else if (id.startsWith("cat:")) {
+      const cat = id.slice(4);
+      const cnt = nonArchived.filter((c) => (c.folderCategory || "") === cat && ((c.unreadCount || {})[uid] || 0) > 0).length;
+      if (cnt > 0) label = `${base} • ${cnt}`;
+    }
     chipsEl.appendChild(
       el("button", {
         class: `chip${state.activeFolder === id ? " active" : ""}`,
@@ -743,13 +870,14 @@ function renderTabsAndFolders() {
     el("button", {
       class: "chip chip-add",
       type: "button",
-      title: isEn ? "Add Folder" : "إضافة مجلد",
-      "aria-label": isEn ? "Add Folder" : "إضافة مجلد",
+      title: isEn ? "New Folder" : "مجلد جديد",
+      "aria-label": isEn ? "New Folder" : "مجلد جديد",
       onclick: () => openAddFolderModal(getModalCtx())
-    }, svgIcon("plus", { size: 15, strokeWidth: 2.3 }))
+    }, svgIcon("plus", { size: 14, strokeWidth: 2.4 }), el("span", { text: isEn ? "New Folder" : "مجلد جديد" }))
   );
 
   renderLockedVaultBar();
+  renderInlineRequestsCard();
 }
 
 function makeConversationRow(conv, uid) {
@@ -914,6 +1042,10 @@ function renderSidebarList() {
       if (state.activeFolder === "archived") return archived;
       if (archived) return false;
       if (state.activeFolder === "unread") return ((c.unreadCount || {})[uid] || 0) > 0;
+      if (state.activeFolder.startsWith("cat:")) {
+        const catName = state.activeFolder.slice(4);
+        return (c.folderCategory || "") === catName;
+      }
       if (state.activeFolder.startsWith("custom:")) {
         const folderName = state.activeFolder.slice("custom:".length);
         return (c.folderCategory || "") === folderName;
@@ -998,31 +1130,67 @@ function renderSidebarList() {
     return;
   }
 
-  // Calls tab
+  // Calls tab matching ChatListScreen.kt: direct 1-on-1 contacts + call history
+  const isEn = state.lang === "en";
   listEl.appendChild(
-    el("div", { class: "info-box", style: { margin: "12px" }, text: t("callsHonestNotice") })
+    el("div", { class: "info-box", style: { margin: "10px 12px" }, text: t("callsHonestNotice") })
   );
-  if (!state.calls.length) {
-    listEl.appendChild(el("div", { class: "sidebar-empty", text: t("noCallsYet") }));
-    return;
+  const directContacts = state.conversations.filter(
+    (c) => !(c.lockedByIds || []).includes(uid) && !(c.archivedByIds || []).includes(uid) && !c.isGroup && !c.isSelfChat && !c.id.startsWith("group_") && !c.id.startsWith("notes_")
+  );
+  if (directContacts.length) {
+    for (const conv of directContacts) {
+      const disp = getConversationDisplay(conv);
+      listEl.appendChild(
+        el("div", { class: "list-item", style: { cursor: "pointer" }, onclick: () => openConversation(conv.id) },
+          makeAvatarEl({ name: disp.title, color: disp.color, sizeClass: "md" }),
+          el("div", { class: "list-item-body" },
+            el("div", { class: "list-item-top" },
+              el("span", { class: "list-item-title", text: disp.title }),
+              el("div", { class: "call-action-btns", onclick: (e) => e.stopPropagation() },
+                el("button", {
+                  class: "icon-btn icon-btn-accent",
+                  type: "button",
+                  title: isEn ? "Open chat" : "فتح المحادثة",
+                  "aria-label": isEn ? "Open chat" : "فتح المحادثة",
+                  onclick: () => openConversation(conv.id)
+                }, svgIcon("phone", { size: 18 })),
+                el("button", {
+                  class: "icon-btn icon-btn-accent",
+                  type: "button",
+                  title: isEn ? "Video calls on Android app" : "مكالمات الفيديو متاحة عبر تطبيق أندرويد",
+                  "aria-label": isEn ? "Video call info" : "مكالمة فيديو",
+                  onclick: () => showToast(t("callsHonestNotice"), 4000)
+                }, svgIcon("video", { size: 18 }))
+              )
+            ),
+            el("div", { class: "list-item-preview", text: isEn ? "Voice & video calls via NovaChat Android" : "المكالمات الصوتية والمرئية المباشرة عبر تطبيق أندرويد" })
+          ))
+      );
+    }
   }
-  for (const call of state.calls) {
-    const outgoing = call.callerId === uid;
-    const label = outgoing ? t("outgoingCall") : t("incomingCall");
-    const callIcon = el("span", { class: "avatar md", style: { background: "rgba(2, 126, 181, 0.22)", color: "#53bdeb" } },
-      svgIcon(call.callType === "video" ? "video" : "phone", { size: 20 })
-    );
-    listEl.appendChild(
-      el("div", { class: "list-item", style: { cursor: "default" } },
-        callIcon,
-        el("div", { class: "list-item-body" },
-          el("div", { class: "list-item-top" },
-            el("span", { class: "list-item-title", text: `${label} • ${call.status || ""}` }),
-            el("span", { class: "list-item-time", text: formatTime(call.createdAtMillis || tsMillis(call.createdAt), state.lang) })
-          ),
-          el("div", { class: "list-item-preview", text: call.callerName || call.receiverName || "" })
-        ))
-    );
+  if (state.calls.length) {
+    listEl.appendChild(el("div", { class: "section-label", style: { padding: "6px 14px" }, text: isEn ? "Recent Call History" : "سجل المكالمات الأخيرة" }));
+    for (const call of state.calls) {
+      const outgoing = call.callerId === uid;
+      const label = outgoing ? t("outgoingCall") : t("incomingCall");
+      const callIcon = el("span", { class: "avatar md", style: { background: "rgba(2, 126, 181, 0.22)", color: "#53bdeb" } },
+        svgIcon(call.callType === "video" ? "video" : "phone", { size: 20 })
+      );
+      listEl.appendChild(
+        el("div", { class: "list-item", style: { cursor: "default" } },
+          callIcon,
+          el("div", { class: "list-item-body" },
+            el("div", { class: "list-item-top" },
+              el("span", { class: "list-item-title", text: `${label} • ${call.status || ""}` }),
+              el("span", { class: "list-item-time", text: formatTime(call.createdAtMillis || tsMillis(call.createdAt), state.lang) })
+            ),
+            el("div", { class: "list-item-preview", text: call.callerName || call.receiverName || "" })
+          ))
+      );
+    }
+  } else if (!directContacts.length) {
+    listEl.appendChild(el("div", { class: "sidebar-empty", text: t("noCallsYet") }));
   }
 }
 
@@ -1057,12 +1225,269 @@ function updateChatHeader() {
   $("admin-only-bar").classList.toggle("hidden", !restricted);
   if (restricted) $("admin-only-bar").textContent = t("onlyAdminsCanSend");
 
+  renderDisappearingAndPinnedBanners(conv);
+  renderLiveAiBalanceBars();
+}
+
+function renderLiveAiBalanceBars() {
+  const isEn = state.lang === "en";
+  const sidebarSlot = $("live-ai-balance-bar");
+  if (sidebarSlot) {
+    clear(sidebarSlot);
+    if (state.aiQuota) {
+      sidebarSlot.classList.remove("hidden");
+      sidebarSlot.appendChild(buildLiveAiBalanceBarEl({
+        quota: state.aiQuota,
+        expanded: state.aiBalanceExpanded,
+        compact: false,
+        isEn,
+        onToggle: () => {
+          state.aiBalanceExpanded = !state.aiBalanceExpanded;
+          renderLiveAiBalanceBars();
+        }
+      }));
+    } else {
+      sidebarSlot.classList.add("hidden");
+    }
+  }
+  const chatSlot = $("chat-ai-balance-slot");
+  if (chatSlot) {
+    clear(chatSlot);
+    if (state.aiQuota && state.activeConvId) {
+      chatSlot.classList.remove("hidden");
+      chatSlot.appendChild(buildLiveAiBalanceBarEl({
+        quota: state.aiQuota,
+        expanded: state.chatAiBalanceExpanded,
+        compact: true,
+        isEn,
+        onToggle: () => {
+          state.chatAiBalanceExpanded = !state.chatAiBalanceExpanded;
+          renderLiveAiBalanceBars();
+        }
+      }));
+    } else {
+      chatSlot.classList.add("hidden");
+    }
+  }
+}
+
+function renderDisappearingAndPinnedBanners(conv) {
+  const isEn = state.lang === "en";
+  const dBanner = $("disappearing-banner");
+  if (dBanner) {
+    clear(dBanner);
+    const hrs = Number(conv?.disappearingDurationHours || 0);
+    if (hrs > 0) {
+      dBanner.classList.remove("hidden");
+      dBanner.appendChild(svgIcon("timer", { size: 15 }));
+      const label = hrs === 24
+        ? (isEn ? "24 hours" : "24 ساعة")
+        : hrs === 168
+        ? (isEn ? "7 days" : "7 أيام")
+        : hrs === 2160
+        ? (isEn ? "90 days" : "90 يوماً")
+        : `${hrs}h`;
+      dBanner.appendChild(el("span", {
+        text: isEn
+          ? `Disappearing messages enabled (${label})`
+          : `الرسائل ذاتية الاختفاء مفعّلة (${label})`
+      }));
+    } else {
+      dBanner.classList.add("hidden");
+    }
+  }
+
+  const pBanner = $("pinned-message-banner");
+  if (!pBanner) return;
+  clear(pBanner);
+  const uid = state.myProfile?.userId || "";
+  const pinnedList = state.messages.filter(
+    (m) => m.isPinned && !m.isDeletedForEveryone && m.messageType !== "deleted" && !(m.deletedByIds || []).includes(uid)
+  );
+  const latestPinned = pinnedList[pinnedList.length - 1];
+  if (!latestPinned || !conv) {
+    pBanner.classList.add("hidden");
+    return;
+  }
+  pBanner.classList.remove("hidden");
+  const preview = isReadablePlainText(latestPinned.plainText)
+    ? latestPinned.plainText
+    : (latestPinned.caption || latestPinned.fileName || latestPinned.messageType || "");
+  pBanner.appendChild(el("button", {
+    type: "button",
+    class: "pinned-banner-btn",
+    onclick: () => jumpToMessage(latestPinned.id)
+  },
+  svgIcon("pin", { size: 16 }),
+  el("span", { class: "pinned-banner-text" },
+    el("span", { class: "pinned-banner-title", text: isEn ? "Pinned message" : "رسالة مثبّتة" }),
+    el("span", { class: "pinned-banner-preview", text: String(preview).slice(0, 90) })
+  )));
+  pBanner.appendChild(el("button", {
+    type: "button",
+    class: "icon-btn",
+    style: { width: "32px", height: "32px", minWidth: "32px", minHeight: "32px" },
+    title: t("unpin"),
+    "aria-label": t("unpin"),
+    onclick: () => toggleMessagePin(conv, latestPinned.id, false)
+  }, svgIcon("close", { size: 16 })));
+}
+
+function jumpToMessage(msgId) {
+  const container = $("messages-container");
+  if (!container || !msgId) return;
+  const target = Array.from(container.querySelectorAll(".msg-bubble")).find((n) => n.dataset.msgId === msgId);
+  if (!target) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("is-highlighted");
+  void target.offsetWidth;
+  target.classList.add("is-highlighted");
+  setTimeout(() => target.classList.remove("is-highlighted"), 1700);
+}
+
+function closeChatPopovers() {
+  state.moreMenuOpen = false;
+  state.emojiOpen = false;
+  state.attachOpen = false;
+  $("chat-more-menu")?.classList.add("hidden");
+  $("chat-more-menu-btn")?.setAttribute("aria-expanded", "false");
+  const emojiSlot = $("emoji-popover-slot");
+  if (emojiSlot) {
+    emojiSlot.classList.add("hidden");
+    clear(emojiSlot);
+  }
+  const attachSlot = $("attach-sheet-slot");
+  if (attachSlot) {
+    attachSlot.classList.add("hidden");
+    clear(attachSlot);
+  }
+}
+
+function toggleMoreMenu() {
+  const menu = $("chat-more-menu");
+  const btn = $("chat-more-menu-btn");
+  const conv = state.conversations.find((c) => c.id === state.activeConvId);
+  if (!menu || !conv) return;
+  if (state.moreMenuOpen) {
+    closeChatPopovers();
+    return;
+  }
+  closeChatPopovers();
+  state.moreMenuOpen = true;
+  btn?.setAttribute("aria-expanded", "true");
+  clear(menu);
+  const uid = state.myProfile?.userId || "";
+  const isEn = state.lang === "en";
   const pinned = (conv.pinnedByIds || []).includes(uid);
   const archived = (conv.archivedByIds || []).includes(uid);
-  $("chat-pin-btn").classList.toggle("is-active", pinned);
-  $("chat-pin-btn").title = pinned ? t("unpin") : t("pin");
-  $("chat-archive-btn").classList.toggle("is-active", archived);
-  $("chat-archive-btn").title = archived ? t("unarchive") : t("archive");
+  const locked = (conv.lockedByIds || []).includes(uid);
+  const hrs = Number(conv.disappearingDurationHours || 0);
+
+  const addItem = (iconName, label, onClick, muted = false) => {
+    menu.appendChild(el("button", {
+      type: "button",
+      role: "menuitem",
+      class: `chat-menu-item${muted ? " muted-icon" : ""}`,
+      onclick: () => {
+        closeChatPopovers();
+        onClick();
+      }
+    }, svgIcon(iconName, { size: 18 }), el("span", { text: label })));
+  };
+
+  addItem("info", isEn ? "Chat Info & Media" : "معلومات المحادثة والوسائط", () => openChatInfoAndGalleryModal(getModalCtx(), conv));
+  addItem("search", isEn ? "Search in Chat" : "بحث في المحادثة", () => openInChatSearchModal({ isEn, messages: state.messages, lang: state.lang, onJump: jumpToMessage }));
+  addItem("star", isEn ? "Starred & Important" : "الرسائل الهامة والمميزة", () => openStarredMessagesModal({ isEn, messages: state.messages, lang: state.lang, onJump: jumpToMessage }));
+  menu.appendChild(el("div", { class: "chat-menu-sep" }));
+  addItem("timer", hrs > 0 ? (isEn ? `Disappearing (${hrs}h)` : `الرسائل المختفية (${hrs}س)`) : (isEn ? "Disappearing Messages" : "الرسائل ذاتية الاختفاء"), () => {
+    openDisappearingTimerModal({
+      isEn,
+      currentHours: hrs,
+      onSave: async (nextHrs) => {
+        try {
+          await setDisappearingDuration(conv.id, nextHrs);
+          showToast(nextHrs > 0 ? (isEn ? "Disappearing timer updated." : "تم تحديث مؤقت اختفاء الرسائل.") : (isEn ? "Disappearing messages turned off." : "تم إيقاف اختفاء الرسائل."));
+        } catch {
+          showToast(t("errorGeneric"));
+        }
+      }
+    });
+  }, hrs === 0);
+  addItem("palette", isEn ? "Chat Theme & Wallpaper" : "مظهر الدردشة والخلفية", () => openChatThemeModal(getModalCtx(), conv.id));
+  menu.appendChild(el("div", { class: "chat-menu-sep" }));
+  addItem("pin", pinned ? t("unpin") : t("pin"), () => toggleConversationFlag(conv.id, "pinnedByIds", uid, !pinned), !pinned);
+  addItem("archive", archived ? t("unarchive") : t("archive"), () => toggleConversationFlag(conv.id, "archivedByIds", uid, !archived), !archived);
+  addItem(locked ? "unlock" : "lock", locked ? (isEn ? "Unlock Chat" : "إلغاء قفل المحادثة") : (isEn ? "Lock Chat" : "قفل المحادثة"), () => {
+    if (locked) {
+      toggleConversationFlag(conv.id, "lockedByIds", uid, false);
+    } else {
+      openVaultPinModal(getModalCtx(), {
+        mode: "setup",
+        onSuccess: () => toggleConversationFlag(conv.id, "lockedByIds", uid, true)
+      });
+    }
+  }, !locked);
+  menu.appendChild(el("div", { class: "chat-menu-sep" }));
+  addItem("download", isEn ? "Export Chat (TXT)" : "تصدير المحادثة (TXT)", () => exportChatAsTxt(getConversationDisplay(conv).title, state.messages, state.lang));
+  addItem("shield", t("safetyNumber"), () => openSafetyNumberModal(getModalCtx(), conv.id, getConversationDisplay(conv).title));
+
+  menu.classList.remove("hidden");
+}
+
+function syncComposerActionButtons() {
+  const input = $("message-input");
+  const hasText = Boolean(input && input.value.trim().length > 0);
+  const isRecording = Boolean(state.mediaRecorder && state.mediaRecorder.state === "recording");
+  const showSend = !isRecording && (hasText || Boolean(state.editingMsg));
+  $("send-btn")?.classList.toggle("hidden", !showSend);
+  $("voice-btn")?.classList.toggle("hidden", showSend);
+}
+
+function insertEmojiAtCursor(emoji) {
+  const input = $("message-input");
+  if (!input) return;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.value = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`;
+  const nextPos = start + emoji.length;
+  input.focus();
+  input.setSelectionRange(nextPos, nextPos);
+  syncComposerActionButtons();
+}
+
+function sendLiveLocation() {
+  const conv = state.conversations.find((c) => c.id === state.activeConvId);
+  if (!conv) return;
+  const isEn = state.lang === "en";
+  if (!navigator.geolocation) {
+    showToast(isEn ? "Geolocation is not supported in this browser." : "الموقع الجغرافي غير مدعوم في هذا المتصفح.");
+    return;
+  }
+  showToast(isEn ? "Getting your current location..." : "جارٍ تحديد موقعك الحالي...");
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const lat = pos.coords.latitude.toFixed(6);
+      const lng = pos.coords.longitude.toFixed(6);
+      const url = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+      const text = isEn
+        ? `📍 Shared Location\nLat: ${lat}, Lng: ${lng}\n${url}`
+        : `📍 موقع جغرافي مشارك\nالإحداثيات: ${lat}, ${lng}\n${url}`;
+      try {
+        await sendEncryptedMessage({
+          conversation: conv,
+          myProfile: state.myProfile,
+          plainContent: text,
+          messageType: "text"
+        });
+      } catch {
+        showToast(t("errorGeneric"));
+      }
+    },
+    () => {
+      showToast(isEn ? "Location permission denied or unavailable." : "تم رفض إذن الموقع أو تعذر تحديده.");
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
 }
 
 function applyActiveChatTheme(convId) {
@@ -1159,6 +1584,7 @@ function renderSavedWorkspaceBar(conv) {
 }
 
 function openConversation(convId) {
+  closeChatPopovers();
   state.activeConvId = convId;
   state.activeChannelId = null;
   state.replyTo = null;
@@ -1178,6 +1604,7 @@ function openConversation(convId) {
   renderSidebarList();
   renderLockedVaultBar();
   markConversationRead(convId, state.myProfile.userId);
+  syncComposerActionButtons();
 
   msgUnsub?.();
   clear($("messages-container"));
@@ -1186,6 +1613,7 @@ function openConversation(convId) {
     (items) => {
       state.messages = items;
       const currentConv = state.conversations.find((c) => c.id === convId);
+      renderDisappearingAndPinnedBanners(currentConv);
       renderSavedWorkspaceBar(currentConv);
       renderMessages();
       markConversationRead(convId, state.myProfile.userId);
@@ -1195,6 +1623,7 @@ function openConversation(convId) {
 }
 
 function closeActivePane() {
+  closeChatPopovers();
   state.activeConvId = null;
   state.activeChannelId = null;
   state.savedFilter = "all";
@@ -1203,6 +1632,9 @@ function closeActivePane() {
   channelPostsUnsub?.();
   channelPostsUnsub = null;
   applyActiveChatTheme(null);
+  $("chat-ai-balance-slot")?.classList.add("hidden");
+  $("disappearing-banner")?.classList.add("hidden");
+  $("pinned-message-banner")?.classList.add("hidden");
   $("saved-workspace-bar")?.classList.add("hidden");
   $("chat-view")?.classList.add("hidden");
   $("channel-view")?.classList.add("hidden");
@@ -1227,6 +1659,7 @@ function updateContextBar() {
   } else {
     bar.classList.add("hidden");
   }
+  syncComposerActionButtons();
 }
 
 async function resolveMediaElement(msg, convId) {
@@ -1352,6 +1785,7 @@ function renderMessages() {
     const isImageBubble = !isDeleted && !msg.isViewOnce && msg.messageType === "image";
     const bubble = el("div", {
       class: `msg-bubble${isDeleted ? " deleted" : ""}${isImageBubble ? " media-only" : ""}`,
+      dataset: { msgId: msg.id },
       onclick: (e) => {
         if (isDeleted) return;
         e.stopPropagation();
@@ -1416,6 +1850,7 @@ function renderMessages() {
 
     // Meta line with crisp vector ticks
     const meta = el("div", { class: "msg-meta" },
+      msg.isImportant ? svgIcon("flag", { size: 12, className: "meta-important", filled: true }) : null,
       msg.isPinned ? svgIcon("pin", { size: 12, className: "meta-pin" }) : null,
       msg.isStarred ? svgIcon("star", { size: 12, className: "meta-star", filled: true }) : null,
       msg.isEdited && !isDeleted ? el("span", { text: t("edited") }) : null,
@@ -1430,9 +1865,12 @@ function renderMessages() {
     );
     bubble.appendChild(meta);
 
-    // Floating quick actions pill (hidden until hover on desktop or tap on tablet/mobile)
+    // Floating quick actions pill (matching MessageContextMenuPolicy.kt)
     if (!isDeleted) {
+      const isEn = state.lang === "en";
       const canDeleteAll = isOut && Date.now() - ms <= APP_CONFIG.deleteForEveryoneWindowMs;
+      const canCopy = ((msg.messageType || "text") === "text" && isReadablePlainText(msg.plainText)) || isReadablePlainText(msg.caption);
+      const copyPayload = (msg.messageType || "text") === "text" ? msg.plainText : msg.caption;
       const closePill = () => bubble.classList.remove("is-selected");
       const actions = el("div", { class: "msg-quick-actions", onclick: (e) => e.stopPropagation() },
         el("button", { class: "mini-action", type: "button", text: "❤️", title: "❤️", onclick: () => { toggleMessageReaction(state.activeConvId, msg, uid, "❤️"); closePill(); } }),
@@ -1453,6 +1891,19 @@ function renderMessages() {
             closePill();
           }
         }, svgIcon("reply", { size: 15 })),
+        canCopy
+          ? el("button", {
+              class: "mini-action",
+              type: "button",
+              title: t("copy"),
+              "aria-label": t("copy"),
+              onclick: async () => {
+                await navigator.clipboard?.writeText(String(copyPayload || "")).catch(() => {});
+                showToast(t("copied"));
+                closePill();
+              }
+            }, svgIcon("copy", { size: 14 }))
+          : null,
         (msg.messageType || "text") === "text" && isOut
           ? el("button", {
               class: "mini-action",
@@ -1474,6 +1925,13 @@ function renderMessages() {
           "aria-label": msg.isStarred ? t("unstar") : t("star"),
           onclick: () => { toggleMessageStar(state.activeConvId, msg.id, !msg.isStarred); closePill(); }
         }, svgIcon("star", { size: 15, filled: Boolean(msg.isStarred) })),
+        el("button", {
+          class: "mini-action",
+          type: "button",
+          title: msg.isImportant ? (isEn ? "Unmark important" : "إلغاء مهم") : (isEn ? "Mark important" : "تحديد كمهم"),
+          "aria-label": isEn ? "Important" : "مهم",
+          onclick: () => { toggleMessageImportant(state.activeConvId, msg.id, !msg.isImportant); closePill(); }
+        }, svgIcon("flag", { size: 14, filled: Boolean(msg.isImportant) })),
         conv
           ? el("button", {
               class: "mini-action",
@@ -1483,6 +1941,13 @@ function renderMessages() {
               onclick: () => { toggleMessagePin(conv, msg.id, !msg.isPinned); closePill(); }
             }, svgIcon("pin", { size: 15 }))
           : null,
+        el("button", {
+          class: "mini-action",
+          type: "button",
+          title: isEn ? "Info" : "معلومات",
+          "aria-label": isEn ? "Info" : "معلومات",
+          onclick: () => { openMessageInfoModal({ isEn, msg, ms, lang: state.lang }); closePill(); }
+        }, svgIcon("info", { size: 14 })),
         el("button", {
           class: "mini-action danger",
           type: "button",
@@ -1701,6 +2166,7 @@ async function toggleVoiceRecording() {
         vBtn.classList.remove("is-active");
         vBtn.appendChild(svgIcon("mic", { size: 21 }));
       }
+      syncComposerActionButtons();
       const duration = state.recordSeconds;
       if (state.recordCancelled || state.recordChunks.length === 0) return;
 
@@ -1738,9 +2204,11 @@ async function toggleVoiceRecording() {
     const vBtn = $("voice-btn");
     if (vBtn) {
       clear(vBtn);
+      vBtn.classList.remove("hidden");
       vBtn.classList.add("is-active");
       vBtn.appendChild(svgIcon("stop", { size: 18 }));
     }
+    $("send-btn")?.classList.add("hidden");
     $("recording-timer").textContent = "00:00";
     state.recordTimerId = setInterval(() => {
       state.recordSeconds += 1;
@@ -1754,6 +2222,7 @@ async function toggleVoiceRecording() {
 function renderAll() {
   applyTranslations();
   renderProfileHeader();
+  renderLiveAiBalanceBars();
   renderTabsAndFolders();
   renderMomentsStrip();
   renderLockedVaultBar();
@@ -1857,6 +2326,16 @@ function bindEvents() {
   onEl("open-linked-devices-btn", "click", () => openLinkedDevicesModal(getModalCtx()));
   onEl("open-requests-btn", "click", () => openRequestsModal(getModalCtx()));
   onEl("open-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
+  onEl("quick-ai-pill", "click", () => openNovaAiModal(getModalCtx()));
+  onEl("quick-notes-pill", "click", async () => {
+    if (!state.myProfile) return;
+    try {
+      const notes = await ensureSelfNotesConversation(state.myProfile);
+      if (notes?.id) openConversation(notes.id);
+    } catch {
+      showToast(t("errorGeneric"));
+    }
+  });
   onEl("empty-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
   onEl("empty-new-chat-btn", "click", () => openNewChatModal(getModalCtx()));
   onEl("empty-communities-btn", "click", () => openCommunitiesModal(getModalCtx()));
@@ -1872,6 +2351,7 @@ function bindEvents() {
       state.searchQuery = "";
       const inp = $("sidebar-search-input");
       if (inp) inp.value = "";
+      renderTabsAndFolders();
       renderSidebarList();
     }
   });
@@ -1884,6 +2364,7 @@ function bindEvents() {
 
   onEl("sidebar-search-input", "input", (e) => {
     state.searchQuery = e.target.value;
+    renderTabsAndFolders();
     renderSidebarList();
   });
 
@@ -1911,15 +2392,12 @@ function bindEvents() {
   onEl("chat-back-btn", "click", closeActivePane);
   onEl("channel-back-btn", "click", closeActivePane);
 
-  onEl("chat-theme-btn", "click", () => {
-    if (!state.activeConvId) return;
-    openChatThemeModal(getModalCtx(), state.activeConvId);
-  });
-
-  onEl("chat-safety-btn", "click", () => {
-    const conv = state.conversations.find((c) => c.id === state.activeConvId);
-    if (!conv) return;
-    openSafetyNumberModal(getModalCtx(), conv.id, getConversationDisplay(conv).title);
+  onEl("chat-video-call-btn", "click", () => showToast(t("callsHonestNotice"), 4200));
+  onEl("chat-voice-call-btn", "click", () => showToast(t("callsHonestNotice"), 4200));
+  onEl("chat-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
+  onEl("chat-more-menu-btn", "click", (e) => {
+    e.stopPropagation();
+    toggleMoreMenu();
   });
 
   const openActiveChatInfo = () => {
@@ -1928,27 +2406,14 @@ function bindEvents() {
     openChatInfoAndGalleryModal(getModalCtx(), conv);
   };
   onEl("chat-header-info", "click", openActiveChatInfo);
-  onEl("chat-info-btn", "click", openActiveChatInfo);
-
-  onEl("chat-pin-btn", "click", () => {
-    const conv = state.conversations.find((c) => c.id === state.activeConvId);
-    if (!conv) return;
-    const pinned = (conv.pinnedByIds || []).includes(state.myProfile.userId);
-    toggleConversationFlag(conv.id, "pinnedByIds", state.myProfile.userId, !pinned);
-  });
-
-  onEl("chat-archive-btn", "click", () => {
-    const conv = state.conversations.find((c) => c.id === state.activeConvId);
-    if (!conv) return;
-    const archived = (conv.archivedByIds || []).includes(state.myProfile.userId);
-    toggleConversationFlag(conv.id, "archivedByIds", state.myProfile.userId, !archived);
-  });
 
   $("context-bar-close").addEventListener("click", () => {
     state.replyTo = null;
     state.editingMsg = null;
     updateContextBar();
   });
+
+  onEl("message-input", "input", syncComposerActionButtons);
 
   $("composer").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1957,6 +2422,8 @@ function bindEvents() {
     const text = input.value.trim();
     if (!conv || !text) return;
     input.value = "";
+    closeChatPopovers();
+    syncComposerActionButtons();
     try {
       if (state.editingMsg) {
         const msgId = state.editingMsg.id;
@@ -1980,12 +2447,71 @@ function bindEvents() {
     }
   });
 
-  $("attach-btn").addEventListener("click", () => $("file-input").click());
-  $("file-input").addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (file) handleFileSelected(file);
+  onEl("emoji-btn", "click", (e) => {
+    e.stopPropagation();
+    const slot = $("emoji-popover-slot");
+    if (!slot) return;
+    if (state.emojiOpen) {
+      closeChatPopovers();
+      return;
+    }
+    closeChatPopovers();
+    state.emojiOpen = true;
+    clear(slot);
+    slot.appendChild(buildEmojiPickerPopover({
+      isEn: state.lang === "en",
+      onSelect: (emoji) => insertEmojiAtCursor(emoji),
+      onClose: closeChatPopovers
+    }));
+    slot.classList.remove("hidden");
   });
+
+  onEl("attach-btn", "click", (e) => {
+    e.stopPropagation();
+    const slot = $("attach-sheet-slot");
+    if (!slot) return;
+    if (state.attachOpen) {
+      closeChatPopovers();
+      return;
+    }
+    closeChatPopovers();
+    state.attachOpen = true;
+    clear(slot);
+    slot.appendChild(buildAttachmentSheet({
+      isEn: state.lang === "en",
+      onPickDocument: () => $("file-input")?.click(),
+      onOpenCamera: () => openRealCameraModal({
+        isEn: state.lang === "en",
+        onCaptureBlob: (blob) => handleFileSelected(new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg" }))
+      }),
+      onPickGallery: () => $("gallery-input")?.click(),
+      onPickVideo: () => $("video-input")?.click(),
+      onPickAudio: () => $("audio-input")?.click(),
+      onSendLocation: sendLiveLocation,
+      onClose: closeChatPopovers
+    }));
+    slot.classList.remove("hidden");
+  });
+
+  onEl("camera-btn", "click", () => {
+    closeChatPopovers();
+    openRealCameraModal({
+      isEn: state.lang === "en",
+      onCaptureBlob: (blob) => handleFileSelected(new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg" }))
+    });
+  });
+
+  const handleMultiFileChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    for (const file of files.slice(0, 20)) {
+      await handleFileSelected(file);
+    }
+  };
+  onEl("file-input", "change", handleMultiFileChange);
+  onEl("gallery-input", "change", handleMultiFileChange);
+  onEl("video-input", "change", handleMultiFileChange);
+  onEl("audio-input", "change", handleMultiFileChange);
 
   $("voice-btn").addEventListener("click", toggleVoiceRecording);
   $("cancel-record-btn").addEventListener("click", () => {
@@ -2023,10 +2549,12 @@ function bindEvents() {
   });
   document.addEventListener("click", () => {
     document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
+    closeChatPopovers();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeModal();
+      closeChatPopovers();
       document.getElementById("novachat-lightbox")?.remove();
       document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
     }
@@ -2072,6 +2600,11 @@ subscribeAuth(async (user) => {
     state.channelPosts = [];
     state.vaultUnlocked = false;
     state.savedFilter = "all";
+    state.aiQuota = null;
+    state.aiBalanceExpanded = false;
+    state.chatAiBalanceExpanded = false;
+    closeChatPopovers();
+    renderLiveAiBalanceBars();
     applyActiveChatTheme(null);
     $("app-shell")?.classList.add("hidden");
     $("auth-screen")?.classList.remove("hidden");

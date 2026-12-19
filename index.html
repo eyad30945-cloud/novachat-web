@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
 </head>
 <body>
   <div id="offline-banner" class="offline-banner hidden"></div>
@@ -124,7 +124,6 @@
     <aside class="sidebar">
       <header class="sidebar-header">
         <div class="brand-title-chip">
-          <img src="./icon-512.png" alt="NovaChat" class="header-logo" />
           <span class="brand-wordmark">NovaChat</span>
         </div>
         <div class="header-actions">
@@ -160,6 +159,9 @@
         </div>
       </header>
 
+      <!-- Live AI Daily Balance Bar matching ChatListScreen.kt & LiveAiBalanceBar.kt -->
+      <div id="live-ai-balance-bar" class="hidden"></div>
+
       <!-- Collapsible Search + Smart Search banner (matching ChatListScreen.kt) -->
       <div id="sidebar-search-drawer" class="sidebar-search hidden">
         <div class="search-input-wrap">
@@ -184,29 +186,58 @@
         <button id="tab-channels" class="sidebar-tab" type="button"></button>
       </nav>
 
-      <!-- Folder chips (shown on Chats tab — solid green active pill + custom folders) -->
+      <!-- Folder chips (matching ChatListScreen.kt: 7 default folders + New Folder pill) -->
       <div id="folder-chips" class="folder-chips"></div>
 
       <!-- Action cards row (shown on Groups tab & Channels tab) -->
       <div id="tab-action-row" class="tab-action-row hidden"></div>
 
-      <!-- Moments strip (shown on Chats tab) -->
-      <div id="moments-strip" class="moments-strip"></div>
+      <!-- Scrollable Chats/Groups/Calls/Channels body matching Android LazyColumn -->
+      <div class="sidebar-scroll-body">
+        <!-- Moments strip (shown on Chats tab) -->
+        <div id="moments-strip" class="moments-strip"></div>
 
-      <!-- Collapsible Locked Chats Vault (matching LockedChatsVaultSection.kt) -->
-      <div id="locked-vault-bar" class="hidden"></div>
+        <!-- Archived Chats Banner (shown when archivedCount > 0 on All folder) -->
+        <div id="archived-banner-slot" class="hidden"></div>
 
-      <!-- Scrollable list -->
-      <div id="sidebar-list" class="sidebar-list"></div>
+        <!-- Collapsible Locked Chats Vault (matching LockedChatsVaultSection.kt) -->
+        <div id="locked-vault-bar" class="hidden"></div>
+
+        <!-- Pinned Quick Bubbles Row matching ChatListScreen.kt (Nova AI + My Notes) -->
+        <div id="pinned-quick-bubbles" class="pinned-quick-bubbles hidden">
+          <button id="quick-ai-pill" class="quick-pill quick-pill-ai" type="button">
+            <span class="quick-pill-icon">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/>
+              </svg>
+            </span>
+            <span id="quick-ai-pill-label" class="quick-pill-label"></span>
+          </button>
+          <button id="quick-notes-pill" class="quick-pill quick-pill-notes" type="button">
+            <span class="quick-pill-icon">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>
+              </svg>
+            </span>
+            <span id="quick-notes-pill-label" class="quick-pill-label"></span>
+          </button>
+        </div>
+
+        <!-- Inline incoming contact requests card (matching ChatListScreen.kt) -->
+        <div id="inline-requests-slot" class="hidden"></div>
+
+        <!-- Scrollable list -->
+        <div id="sidebar-list" class="sidebar-list"></div>
+      </div>
 
       <!-- Hidden metadata holders kept for compatibility -->
       <span id="me-name" class="hidden"></span>
       <span id="me-code" class="hidden"></span>
 
-      <!-- Android-style Emerald Floating Action Button (FAB) -->
+      <!-- Android-style Circular Emerald Floating Action Button (FAB) matching ChatListScreen.kt -->
       <button id="sidebar-fab-btn" class="sidebar-fab" type="button" title="New Chat" aria-label="New Chat">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 5v14M5 12h14"/>
+        <svg id="sidebar-fab-icon" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
         </svg>
       </button>
     </aside>
@@ -248,34 +279,41 @@
               <div id="chat-subtitle" class="chat-header-subtitle"></div>
             </div>
           </div>
-          <div class="header-actions">
-            <button id="chat-theme-btn" class="icon-btn" type="button" title="Chat Theme" aria-label="Chat Theme">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.12-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/>
+          <div class="header-actions chat-header-actions">
+            <button id="chat-video-call-btn" class="icon-btn" type="button" title="Video Call" aria-label="Video Call">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4V8z"/>
               </svg>
             </button>
-            <button id="chat-safety-btn" class="icon-btn" type="button" title="Safety Number" aria-label="Safety Number">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            <button id="chat-voice-call-btn" class="icon-btn" type="button" title="Voice Call" aria-label="Voice Call">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 11.19 19a19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>
               </svg>
             </button>
-            <button id="chat-pin-btn" class="icon-btn" type="button" title="Pin" aria-label="Pin">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 17v5"/><path d="M9 3h6l1 6 3 3v2H5v-2l3-3 1-6z"/>
+            <button id="chat-ai-btn" class="icon-btn icon-btn-accent" type="button" title="Nova AI" aria-label="Nova AI">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/><path d="M19 3v3M20.5 4.5h-3M5 17v3M6.5 18.5h-3"/>
               </svg>
             </button>
-            <button id="chat-archive-btn" class="icon-btn" type="button" title="Archive" aria-label="Archive">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>
-              </svg>
-            </button>
-            <button id="chat-info-btn" class="icon-btn" type="button" title="Info & Media" aria-label="Info & Media">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>
-              </svg>
-            </button>
+            <div class="menu-anchor">
+              <button id="chat-more-menu-btn" class="icon-btn" type="button" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                  <circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/>
+                </svg>
+              </button>
+              <div id="chat-more-menu" class="chat-more-menu hidden" role="menu"></div>
+            </div>
           </div>
         </header>
+
+        <!-- Compact Live AI Balance Bar inside Chat View matching ChatDetailScreen.kt:867 -->
+        <div id="chat-ai-balance-slot" class="hidden"></div>
+
+        <!-- Disappearing Messages Banner matching ChatDetailScreen.kt:1468 -->
+        <div id="disappearing-banner" class="disappearing-banner hidden"></div>
+
+        <!-- Pinned Message Banner matching ChatDetailScreen.kt -->
+        <div id="pinned-message-banner" class="pinned-message-banner hidden"></div>
 
         <!-- Saved Messages Workspace Bar (shown ONLY inside Self Notes chat!) -->
         <div id="saved-workspace-bar" class="saved-workspace-bar hidden"></div>
@@ -294,30 +332,49 @@
           </button>
         </div>
 
-        <form id="composer" class="composer">
-          <input id="file-input" type="file" class="hidden" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.txt,.zip" />
-          <button id="attach-btn" class="icon-btn" type="button" aria-label="Attach">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78"/>
-            </svg>
-          </button>
-          <input id="message-input" type="text" autocomplete="off" />
-          <div id="recording-indicator" class="recording-indicator hidden">
-            <span class="recording-dot"></span>
-            <span id="recording-timer">00:00</span>
-            <button id="cancel-record-btn" class="btn btn-secondary btn-xs" type="button"></button>
-          </div>
-          <button id="voice-btn" class="icon-btn" type="button" aria-label="Voice note">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5M8 22h8"/>
-            </svg>
-          </button>
-          <button id="send-btn" class="icon-btn composer-send" type="submit" aria-label="Send">
-            <svg class="send-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>
-            </svg>
-          </button>
-        </form>
+        <div class="composer-wrap">
+          <div id="emoji-popover-slot" class="hidden"></div>
+          <div id="attach-sheet-slot" class="hidden"></div>
+          <form id="composer" class="composer">
+            <input id="file-input" type="file" class="hidden" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.rar,*/*" />
+            <input id="gallery-input" type="file" class="hidden" accept="image/*" multiple />
+            <input id="video-input" type="file" class="hidden" accept="video/*" />
+            <input id="audio-input" type="file" class="hidden" accept="audio/*" />
+            <div class="composer-pill">
+              <button id="emoji-btn" class="icon-btn composer-inline-btn" type="button" title="Emoji" aria-label="Emoji">
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>
+                </svg>
+              </button>
+              <input id="message-input" type="text" autocomplete="off" />
+              <div id="recording-indicator" class="recording-indicator hidden">
+                <span class="recording-dot"></span>
+                <span id="recording-timer">00:00</span>
+                <button id="cancel-record-btn" class="btn btn-secondary btn-xs" type="button"></button>
+              </div>
+              <button id="attach-btn" class="icon-btn composer-inline-btn" type="button" title="Attach" aria-label="Attach">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78"/>
+                </svg>
+              </button>
+              <button id="camera-btn" class="icon-btn composer-inline-btn" type="button" title="Camera" aria-label="Camera">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>
+                </svg>
+              </button>
+            </div>
+            <button id="voice-btn" class="icon-btn composer-send" type="button" title="Voice note" aria-label="Voice note">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5M8 22h8"/>
+              </svg>
+            </button>
+            <button id="send-btn" class="icon-btn composer-send hidden" type="submit" title="Send" aria-label="Send">
+              <svg class="send-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>
+              </svg>
+            </button>
+          </form>
+        </div>
         <div id="admin-only-bar" class="hidden admin-only-bar"></div>
       </div>
 
@@ -367,6 +424,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

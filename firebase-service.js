@@ -1199,6 +1199,117 @@ export async function setConversationFolder(convId, folderCategory) {
   });
 }
 
+export async function setDisappearingDuration(convId, durationHours) {
+  const allowed = [0, 24, 168, 2160];
+  const hours = allowed.includes(Number(durationHours)) ? Number(durationHours) : 0;
+  await updateDoc(doc(db, "conversations", convId), {
+    disappearingDurationHours: hours
+  });
+}
+
+export async function toggleMessageImportant(convId, msgId, nextImportant) {
+  await updateDoc(doc(db, "conversations", convId, "messages", msgId), {
+    isImportant: Boolean(nextImportant)
+  });
+}
+
+export function getUtcDateKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function subscribeAiUsage(uid, onData) {
+  const dateKey = getUtcDateKey();
+  const baseFree = {
+    dailyRequestLimit: 10,
+    dailyMediaLimit: 2,
+    dailyVoiceExtractLimit: 3,
+    dailySummaryLimit: 3,
+    dailyTranslationLimit: 7
+  };
+  const basePro = {
+    dailyRequestLimit: 100,
+    dailyMediaLimit: 25,
+    dailyVoiceExtractLimit: 30,
+    dailySummaryLimit: 30,
+    dailyTranslationLimit: 60
+  };
+  let rawUsage = {
+    requestCount: 0,
+    mediaCount: 0,
+    voiceExtractCount: 0,
+    summaryCount: 0,
+    translationCount: 0
+  };
+  let isPremium = false;
+
+  const emit = () => {
+    const limits = isPremium ? basePro : baseFree;
+    const req = Math.max(0, Math.min(Number(rawUsage.requestCount) || 0, limits.dailyRequestLimit));
+    const media = Math.max(0, Math.min(Number(rawUsage.mediaCount) || 0, limits.dailyMediaLimit));
+    const voice = Math.max(0, Math.min(Number(rawUsage.voiceExtractCount) || 0, limits.dailyVoiceExtractLimit));
+    const summary = Math.max(0, Math.min(Number(rawUsage.summaryCount) || 0, limits.dailySummaryLimit));
+    const trans = Math.max(0, Math.min(Number(rawUsage.translationCount) || 0, limits.dailyTranslationLimit));
+    const combinedLimit = limits.dailyRequestLimit + limits.dailyVoiceExtractLimit + limits.dailySummaryLimit + limits.dailyTranslationLimit;
+    const combinedUsed = req + voice + summary + trans;
+    onData({
+      dateKey,
+      isPremium,
+      requestCount: req,
+      mediaCount: media,
+      voiceExtractCount: voice,
+      summaryCount: summary,
+      translationCount: trans,
+      dailyRequestLimit: limits.dailyRequestLimit,
+      dailyMediaLimit: limits.dailyMediaLimit,
+      dailyVoiceExtractLimit: limits.dailyVoiceExtractLimit,
+      dailySummaryLimit: limits.dailySummaryLimit,
+      dailyTranslationLimit: limits.dailyTranslationLimit,
+      remainingRequests: Math.max(0, limits.dailyRequestLimit - req),
+      remainingMedia: Math.max(0, limits.dailyMediaLimit - media),
+      remainingVoiceExtract: Math.max(0, limits.dailyVoiceExtractLimit - voice),
+      remainingSummaries: Math.max(0, limits.dailySummaryLimit - summary),
+      remainingTranslations: Math.max(0, limits.dailyTranslationLimit - trans),
+      combinedLimit,
+      combinedUsed,
+      combinedRemaining: Math.max(0, combinedLimit - combinedUsed)
+    });
+  };
+
+  emit();
+
+  const usageRef = doc(db, "users", uid, "ai_usage", dateKey);
+  const subRef = doc(db, "users", uid, "subscription", "current");
+  const u1 = onSnapshot(
+    usageRef,
+    (snap) => {
+      if (snap.exists()) {
+        rawUsage = snap.data() || rawUsage;
+      }
+      emit();
+    },
+    () => emit()
+  );
+  const u2 = onSnapshot(
+    subRef,
+    (snap) => {
+      if (snap.exists()) {
+        const d = snap.data() || {};
+        const expMs = tsMillis(d.expiresAt);
+        isPremium = Boolean(d.isActive) && (!expMs || expMs > Date.now());
+      } else {
+        isPremium = false;
+      }
+      emit();
+    },
+    () => emit()
+  );
+
+  return () => {
+    u1();
+    u2();
+  };
+}
+
 /* ==================== NOVA AI (Optional Proxy) ==================== */
 
 export async function askNovaAiProxy(promptText) {
