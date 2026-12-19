@@ -116,12 +116,55 @@ export async function registerWithEmail(displayName, email, password, phone = ""
   return cred.user;
 }
 
-export async function loginWithGoogle() {
+export async function loginWithGoogle(loginHint = "") {
   const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: "select_account" });
+  const params = { prompt: "select_account" };
+  if (loginHint && String(loginHint).trim()) {
+    params.login_hint = String(loginHint).trim();
+  }
+  provider.setCustomParameters(params);
   const cred = await signInWithPopup(auth, provider);
   await ensureUserProfile(cred.user);
   return cred.user;
+}
+
+/**
+ * Real-time listener on single-doc device_pairing_sessions/{token} matching CloudDevicePairingManager.kt.
+ * Zero auth secrets are transmitted; real auth finishes via Google Sign-In or Email/Password.
+ */
+export function observePairingSession(sessionToken, onApproved, onError) {
+  const cleanToken = String(sessionToken || "").trim();
+  if (!/^[0-9a-f]{32}$/.test(cleanToken)) {
+    onError?.("Invalid pairing token");
+    return () => {};
+  }
+  let delivered = false;
+  return onSnapshot(
+    doc(db, "device_pairing_sessions", cleanToken),
+    (snap) => {
+      if (delivered || !snap.exists()) return;
+      const data = snap.data();
+      const expiresAt = Number(data.expiresAtMillis) || 0;
+      if (data.status !== "approved" || expiresAt <= Date.now() - 60_000) return;
+      if (!data.ownerUid) return;
+      delivered = true;
+      onApproved?.({
+        ownerUid: String(data.ownerUid),
+        ownerEmail: String(data.ownerEmail || ""),
+        ownerDisplayName: String(data.ownerDisplayName || ""),
+        primaryDeviceName: String(data.primaryDeviceName || "NovaChat Phone"),
+        pairingCode: String(data.pairingCode || ""),
+        sessionToken: cleanToken
+      });
+    },
+    (err) => onError?.(err?.message || "Pairing listener error")
+  );
+}
+
+export async function consumePairingSession(sessionToken) {
+  const cleanToken = String(sessionToken || "").trim();
+  if (!/^[0-9a-f]{32}$/.test(cleanToken)) return;
+  await deleteDoc(doc(db, "device_pairing_sessions", cleanToken)).catch(() => {});
 }
 
 export async function requestPasswordReset(email) {

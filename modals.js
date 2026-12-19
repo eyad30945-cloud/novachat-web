@@ -4,6 +4,7 @@
  */
 import { el, clear, makeAvatarEl, safeImageSrc, MOMENT_GRADIENTS, showToast, openModal, closeModal, formatTime } from "./ui-helpers.js";
 import { getSafetyNumber } from "./crypto.js";
+import { renderQrCanvas } from "./qr.js";
 import {
   APP_CONFIG,
   lookupUserByQuery,
@@ -126,10 +127,20 @@ export function openNewChatModal(ctx) {
     })
   );
 
+  const qrCanvas = el("canvas", { width: "160", height: "160", style: { width: "148px", height: "148px", display: "block", imageRendering: "pixelated" } });
+  renderQrCanvas(myInviteCode, qrCanvas, 160);
+  const inviteQrBox = el(
+    "div",
+    { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", marginBottom: "12px" } },
+    el("div", { class: "qr-canvas-wrap", style: { padding: "8px", borderRadius: "12px" } }, qrCanvas),
+    el("div", { style: { fontSize: "12px", color: "var(--text-secondary)" }, text: t("qrInviteLabel") })
+  );
+
   openModal({
     title: t("addContactTitle"),
     bodyNodes: [
       codeBox,
+      inviteQrBox,
       el("div", { class: "field" },
         el("label", { text: t("lookupPlaceholder") }),
         el("div", { style: { display: "flex", gap: "8px" } },

@@ -254,3 +254,38 @@ export async function phoneLookupDocId(phoneVariant) {
   const hex = await sha256Hex(clean);
   return `phone_${hex}`;
 }
+
+/**
+ * Generates an unguessable 128-bit lowercase hex session token matching CloudDevicePairingManager.kt.
+ */
+export function generatePairingToken() {
+  return bytesToHex(getRandomBytes(16));
+}
+
+export function getOrCreateWebDeviceId() {
+  try {
+    const existing = localStorage.getItem("novachat_web_device_id");
+    if (existing && /^web_[a-z0-9]{10}$/.test(existing)) return existing;
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    const rand = getRandomBytes(10);
+    const created = `web_${Array.from(rand, (b) => chars[b % chars.length]).join("")}`;
+    localStorage.setItem("novachat_web_device_id", created);
+    return created;
+  } catch {
+    return "web_companion";
+  }
+}
+
+/**
+ * Matches FirstLaunchDeviceLinkDialog.kt + ContactPrivacyHelper.buildDeviceLinkUri() byte-for-byte.
+ * Result fits safely inside QR Version 6 (<= 106 UTF-8 bytes).
+ */
+export async function buildDeviceLinkQrPayload(deviceId, sessionToken) {
+  const cleanId = String(deviceId || "web_companion").trim().slice(0, 16);
+  const cleanToken = String(sessionToken || "").trim().slice(0, 32);
+  const hex = await sha256Hex(`preauth:${cleanId}`);
+  const pairingCode = `NCL-${hex.slice(0, 6).toUpperCase()}`;
+  const qrUri = `novachat://link-device?d=${encodeURIComponent(cleanId)}&c=${encodeURIComponent(pairingCode)}&t=${encodeURIComponent(cleanToken)}`;
+  return { qrUri, pairingCode, deviceId: cleanId, sessionToken: cleanToken };
+}
+

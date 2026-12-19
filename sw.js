@@ -1,12 +1,15 @@
-const CACHE_NAME = "novachat-web-v1";
+const CACHE_NAME = "novachat-web-v2";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./modals.js",
+  "./ui-helpers.js",
   "./firebase-service.js",
   "./firebase-config.js",
   "./crypto.js",
+  "./qr.js",
   "./i18n.js",
   "./manifest.json",
   "./icon-512.png"

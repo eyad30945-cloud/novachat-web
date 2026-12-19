@@ -2,13 +2,21 @@
  * NovaChat Web — Main standalone application controller (zero build step, ES modules).
  */
 import { createTranslator } from "./i18n.js";
-import { computeInviteCode } from "./crypto.js";
+import {
+  computeInviteCode,
+  generatePairingToken,
+  getOrCreateWebDeviceId,
+  buildDeviceLinkQrPayload
+} from "./crypto.js";
+import { renderQrCanvas } from "./qr.js";
 import {
   APP_CONFIG,
   subscribeAuth,
   loginWithEmail,
   registerWithEmail,
   loginWithGoogle,
+  observePairingSession,
+  consumePairingSession,
   requestPasswordReset,
   ensureUserProfile,
   pickAvatarColor,
@@ -97,13 +105,17 @@ const state = {
   recordChunks: [],
   recordTimerId: null,
   recordSeconds: 0,
-  recordCancelled: false
+  recordCancelled: false,
+  qrSessionToken: "",
+  qrPairingCode: "",
+  qrApproved: null
 };
 
 let t = createTranslator(state.lang);
 let unsubs = [];
 let msgUnsub = null;
 let channelPostsUnsub = null;
+let qrUnsub = null;
 const mediaBlobCache = new Map();
 
 const $ = (id) => document.getElementById(id);
@@ -164,6 +176,16 @@ function applyTranslations() {
   $("auth-subtitle").textContent = t("authSubtitle");
   $("auth-tab-login").textContent = t("signIn");
   $("auth-tab-register").textContent = t("createAccount");
+  $("auth-tab-qr").textContent = t("authTabQr");
+  $("qr-title").textContent = t("qrScanTitle");
+  $("qr-hint").textContent = t("qrScanHint");
+  $("qr-code-label").textContent = t("qrCodeLabel");
+  $("qr-copy-btn").textContent = t("copy");
+  $("qr-refresh-btn").textContent = t("qrRefresh");
+  $("qr-finish-hint").textContent = t("qrFinishAuthHint");
+  $("qr-continue-google-btn").textContent = t("googleSignIn");
+  $("qr-security-note").textContent = t("qrSecurityNote");
+  if (!state.qrApproved) $("qr-status").textContent = t("qrWaiting");
   $("lbl-auth-name").textContent = t("displayName");
   $("lbl-auth-email").textContent = t("email");
   $("lbl-auth-password").textContent = t("password");
@@ -193,14 +215,66 @@ function applyTranslations() {
   $("offline-banner").textContent = t("offlineNotice");
 }
 
+function stopQrPairing() {
+  qrUnsub?.();
+  qrUnsub = null;
+}
+
+async function startQrPairing() {
+  stopQrPairing();
+  state.qrApproved = null;
+  $("qr-approved-box").classList.add("hidden");
+  $("qr-status").classList.remove("hidden");
+  $("qr-status").textContent = t("qrWaiting");
+
+  const deviceId = getOrCreateWebDeviceId();
+  const sessionToken = generatePairingToken();
+  state.qrSessionToken = sessionToken;
+
+  const payload = await buildDeviceLinkQrPayload(deviceId, sessionToken);
+  state.qrPairingCode = payload.pairingCode;
+  $("qr-pairing-code").textContent = payload.pairingCode;
+  renderQrCanvas(payload.qrUri, $("auth-qr-canvas"), 220);
+
+  qrUnsub = observePairingSession(
+    sessionToken,
+    (approval) => {
+      state.qrApproved = approval;
+      $("qr-status").classList.add("hidden");
+      $("qr-approved-text").textContent = `${t("qrApprovedPrefix")} ${approval.primaryDeviceName}${approval.ownerEmail ? ` (${approval.ownerEmail})` : ""}`;
+      $("qr-approved-box").classList.remove("hidden");
+      if (approval.ownerEmail) {
+        $("auth-email-input").value = approval.ownerEmail;
+      }
+      showToast(`${t("qrApprovedPrefix")} ${approval.primaryDeviceName}`);
+    },
+    (errMsg) => {
+      if (!state.qrApproved) {
+        $("qr-status").textContent = errMsg || t("errorGeneric");
+      }
+    }
+  );
+}
+
 function setAuthMode(mode) {
   state.authMode = mode;
   $("auth-tab-login").classList.toggle("active", mode === "login");
   $("auth-tab-register").classList.toggle("active", mode === "register");
+  $("auth-tab-qr").classList.toggle("active", mode === "qr");
+
+  const isQr = mode === "qr";
+  $("auth-form").classList.toggle("hidden", isQr);
+  $("auth-reset-btn").classList.toggle("hidden", isQr);
+  $("auth-qr-panel").classList.toggle("hidden", !isQr);
   $("auth-name-field").classList.toggle("hidden", mode !== "register");
   $("auth-phone-field").classList.toggle("hidden", mode !== "register");
   $("auth-name-input").required = mode === "register";
-  $("auth-submit-btn").textContent = mode === "login" ? t("signIn") : t("createAccount");
+  if (!isQr) {
+    stopQrPairing();
+    $("auth-submit-btn").textContent = mode === "login" ? t("signIn") : t("createAccount");
+  } else {
+    startQrPairing();
+  }
   $("auth-error").classList.add("hidden");
 }
 
@@ -1081,6 +1155,24 @@ function bindEvents() {
   $("auth-theme-btn").addEventListener("click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
   $("auth-tab-login").addEventListener("click", () => setAuthMode("login"));
   $("auth-tab-register").addEventListener("click", () => setAuthMode("register"));
+  $("auth-tab-qr").addEventListener("click", () => setAuthMode("qr"));
+  $("qr-refresh-btn").addEventListener("click", () => startQrPairing());
+  $("qr-copy-btn").addEventListener("click", async () => {
+    if (!state.qrPairingCode) return;
+    await navigator.clipboard?.writeText(state.qrPairingCode).catch(() => {});
+    showToast(t("copied"));
+  });
+  $("qr-continue-google-btn").addEventListener("click", async () => {
+    $("auth-error").classList.add("hidden");
+    try {
+      const hint = state.qrApproved?.ownerEmail || "";
+      const tokenToConsume = state.qrApproved?.sessionToken || state.qrSessionToken;
+      await loginWithGoogle(hint);
+      if (tokenToConsume) consumePairingSession(tokenToConsume);
+    } catch (err) {
+      showAuthError(mapAuthError(err));
+    }
+  });
 
   $("auth-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1301,9 +1393,15 @@ subscribeAuth(async (user) => {
     state.activeChannelId = null;
     $("app-shell").classList.add("hidden");
     $("auth-screen").classList.remove("hidden");
+    if (state.authMode === "qr") startQrPairing();
     return;
   }
 
+  stopQrPairing();
+  if (state.qrApproved?.sessionToken) {
+    consumePairingSession(state.qrApproved.sessionToken);
+    state.qrApproved = null;
+  }
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
 
