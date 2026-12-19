@@ -15,6 +15,8 @@ import {
   loginWithEmail,
   registerWithEmail,
   loginWithGoogle,
+  loginWithCustomToken,
+  claimInstantPairingToken,
   checkGoogleRedirectResult,
   observePairingSession,
   consumePairingSession,
@@ -117,6 +119,7 @@ let unsubs = [];
 let msgUnsub = null;
 let channelPostsUnsub = null;
 let qrUnsub = null;
+let qrPollTimer = null;
 const mediaBlobCache = new Map();
 
 const $ = (id) => document.getElementById(id);
@@ -235,14 +238,19 @@ function applyTranslations() {
 function stopQrPairing() {
   qrUnsub?.();
   qrUnsub = null;
+  if (qrPollTimer) {
+    clearInterval(qrPollTimer);
+    qrPollTimer = null;
+  }
 }
 
 async function startQrPairing() {
   stopQrPairing();
   state.qrApproved = null;
-  $("qr-approved-box").classList.add("hidden");
-  $("qr-status").classList.remove("hidden");
-  $("qr-status").textContent = t("qrWaiting");
+  clearAuthErrors();
+  $("qr-approved-box")?.classList.add("hidden");
+  $("qr-status")?.classList.remove("hidden");
+  setText("qr-status", t("qrWaiting"));
 
   const deviceId = getOrCreateWebDeviceId();
   const sessionToken = generatePairingToken();
@@ -250,24 +258,53 @@ async function startQrPairing() {
 
   const payload = await buildDeviceLinkQrPayload(deviceId, sessionToken);
   state.qrPairingCode = payload.pairingCode;
-  $("qr-pairing-code").textContent = payload.pairingCode;
+  setText("qr-pairing-code", payload.pairingCode);
   renderQrCanvas(payload.qrUri, $("auth-qr-canvas"), 220);
 
+  // Instant WhatsApp-style 1-step login when cloud-ai-proxy URL is configured
+  const hasProxy = Boolean((APP_CONFIG.aiProxyBaseUrl || "").trim());
+  if (hasProxy) {
+    let claiming = false;
+    qrPollTimer = setInterval(async () => {
+      if (claiming || state.user || state.authMode !== "qr" || state.qrSessionToken !== sessionToken) return;
+      claiming = true;
+      try {
+        const res = await claimInstantPairingToken(sessionToken);
+        if (res?.status === "approved" && res?.customToken) {
+          stopQrPairing();
+          setText("qr-status", `${t("qrApprovedPrefix")} ${res.primaryDeviceName || "NovaChat"} — ${t("loading")}`);
+          await loginWithCustomToken(res.customToken);
+          consumePairingSession(sessionToken);
+        }
+      } catch (err) {
+        showAuthError(mapAuthError(err));
+      } finally {
+        claiming = false;
+      }
+    }, 2000);
+  }
+
+  // Fallback Firestore listener (works without proxy; finishes via Google Sign-In)
   qrUnsub = observePairingSession(
     sessionToken,
     (approval) => {
+      if (state.user) return;
       state.qrApproved = approval;
-      $("qr-status").classList.add("hidden");
-      $("qr-approved-text").textContent = `${t("qrApprovedPrefix")} ${approval.primaryDeviceName}${approval.ownerEmail ? ` (${approval.ownerEmail})` : ""}`;
-      $("qr-approved-box").classList.remove("hidden");
-      if (approval.ownerEmail) {
-        $("auth-email-input").value = approval.ownerEmail;
+      $("qr-status")?.classList.add("hidden");
+      setText(
+        "qr-approved-text",
+        `${t("qrApprovedPrefix")} ${approval.primaryDeviceName}${approval.ownerEmail ? ` (${approval.ownerEmail})` : ""}`
+      );
+      $("qr-approved-box")?.classList.remove("hidden");
+      const emailInput = $("auth-email-input");
+      if (emailInput && approval.ownerEmail) {
+        emailInput.value = approval.ownerEmail;
       }
       showToast(`${t("qrApprovedPrefix")} ${approval.primaryDeviceName}`);
     },
     (errMsg) => {
-      if (!state.qrApproved) {
-        $("qr-status").textContent = errMsg || t("errorGeneric");
+      if (!state.qrApproved && !hasProxy) {
+        setText("qr-status", errMsg || t("errorGeneric"));
       }
     }
   );
@@ -327,6 +364,20 @@ function mapAuthError(err) {
   }
   if (code === "auth/popup-blocked") {
     return state.lang === "ar" ? "المتصفح حجب النافذة المنبثقة — جارٍ التحويل..." : "Popup blocked by browser — redirecting...";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return state.lang === "ar"
+      ? "تسجيل الدخول بالبريد وكلمة المرور غير مفعّل بعد. فعّله من Firebase Console ← Authentication ← Sign-in method ← Email/Password."
+      : "Email/Password sign-in is not enabled yet. Enable it in Firebase Console → Authentication → Sign-in method → Email/Password.";
+  }
+  if (code === "auth/invalid-email") {
+    return state.lang === "ar" ? "صيغة البريد الإلكتروني غير صحيحة." : "Invalid email address format.";
+  }
+  if (code === "auth/user-disabled") {
+    return state.lang === "ar" ? "تم تعطيل هذا الحساب." : "This account has been disabled.";
+  }
+  if (code === "auth/too-many-requests") {
+    return state.lang === "ar" ? "محاولات كثيرة جداً، انتظر قليلاً ثم أعد المحاولة." : "Too many attempts. Please wait a moment and try again.";
   }
   if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
     return state.lang === "ar" ? "البريد الإلكتروني أو كلمة المرور غير صحيحة." : "Invalid email or password.";

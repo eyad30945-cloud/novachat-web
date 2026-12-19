@@ -15,6 +15,7 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
+  signInWithCustomToken,
   getRedirectResult,
   signOut
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -136,6 +137,47 @@ export async function loginWithGoogle(loginHint = "") {
       return null;
     }
     throw err;
+  }
+}
+
+export async function loginWithCustomToken(customToken) {
+  const cred = await signInWithCustomToken(auth, String(customToken || "").trim());
+  await ensureUserProfile(cred.user);
+  return cred.user;
+}
+
+export async function claimInstantPairingToken(sessionToken) {
+  const base = (APP_CONFIG.aiProxyBaseUrl || "").trim().replace(/\/+$/, "");
+  if (!base) return null;
+  const cleanToken = String(sessionToken || "").trim();
+  if (!/^[0-9a-f]{32}$/.test(cleanToken)) return null;
+  try {
+    const res = await fetch(`${base}/v1/pairing/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionToken: cleanToken })
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.status === "approved" && data?.customToken) {
+      return data;
+    }
+    return { status: data?.status || "pending" };
+  } catch {
+    return null;
+  }
+}
+
+export async function checkInstantPairingConfig() {
+  const base = (APP_CONFIG.aiProxyBaseUrl || "").trim().replace(/\/+$/, "");
+  if (!base) return { enabled: false };
+  try {
+    const res = await fetch(`${base}/v1/pairing/config`, { cache: "no-store" });
+    if (!res.ok) return { enabled: false };
+    const data = await res.json();
+    return { enabled: Boolean(data?.enabled), mode: data?.mode || "" };
+  } catch {
+    return { enabled: false };
   }
 }
 
