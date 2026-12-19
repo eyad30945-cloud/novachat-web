@@ -46,6 +46,8 @@ import {
   publishChannelPost,
   reactToChannelPost,
   subscribeCallHistory,
+  subscribePublicCommunities,
+  subscribeMyCommunities,
   tsMillis,
   fileToBytes,
   blobToBase64NoPrefix,
@@ -54,6 +56,8 @@ import {
 import {
   el,
   clear,
+  svgIcon,
+  openImageLightbox,
   renderAvatar,
   makeAvatarEl,
   safeImageSrc,
@@ -68,6 +72,12 @@ import {
   closeModal
 } from "./ui-helpers.js";
 import {
+  loadChatTheme,
+  resolveChatThemePreset,
+  isDarkHex,
+  classifySavedWorkspace
+} from "./chat-themes.js";
+import {
   openNewChatModal,
   openRequestsModal,
   openNewGroupModal,
@@ -75,11 +85,40 @@ import {
   openCreateMomentModal,
   openMomentViewerModal,
   openSafetyNumberModal,
-  openGroupInfoModal,
   openPostCommentsModal,
   openSettingsModal,
   openNovaAiModal
 } from "./modals.js";
+import {
+  openChatThemeModal,
+  openCommunitiesModal,
+  openSmartSearchModal,
+  openChatInfoAndGalleryModal,
+  openProfileModal,
+  openLinkedDevicesModal,
+  openVaultPinModal,
+  openAddFolderModal
+} from "./parity-modals.js";
+
+const CUSTOM_FOLDERS_KEY = "novachat_custom_folders";
+
+function loadCustomFolders() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_FOLDERS_KEY) || "[]");
+    if (Array.isArray(parsed)) return parsed.map((s) => String(s || "").trim()).filter(Boolean);
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
+function saveCustomFolders(list) {
+  try {
+    localStorage.setItem(CUSTOM_FOLDERS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const state = {
   lang: localStorage.getItem("novachat_lang") || "ar",
@@ -90,12 +129,18 @@ const state = {
   myInviteCode: "",
   activeTab: "chats",
   activeFolder: "all",
+  customFolders: loadCustomFolders(),
+  vaultUnlocked: false,
+  savedFilter: "all",
+  searchOpen: false,
   searchQuery: "",
   conversations: [],
   moments: [],
   requests: [],
   publicChannels: [],
   myChannels: [],
+  myCommunities: [],
+  publicCommunities: [],
   calls: [],
   activeConvId: null,
   activeChannelId: null,
@@ -128,27 +173,59 @@ function getModalCtx() {
   return {
     t,
     lang: state.lang,
+    isEn: state.lang === "en",
     theme: state.theme,
     myProfile: state.myProfile,
     myInviteCode: state.myInviteCode,
     conversations: state.conversations,
     requests: state.requests,
+    myCommunities: state.myCommunities,
+    publicCommunities: state.publicCommunities,
+    customFolders: state.customFolders,
+    activeMessages: state.messages.map((m) => ({
+      ...m,
+      createdAtMillis: m.createdAtMillis || tsMillis(m.createdAt) || 0
+    })),
     deferredInstallPrompt: state.deferredInstallPrompt,
+    getConversationDisplay,
     onSetLang: setLanguage,
     onSetTheme: setTheme,
     onProfileUpdated: (fresh) => {
       if (fresh) {
-        state.myProfile = fresh;
+        state.myProfile = { ...(state.myProfile || {}), ...fresh };
         renderProfileHeader();
       }
     },
-    onOpenConversation: (conv) => {
-      if (conv) openConversation(conv.id);
+    onOpenConversation: (convOrId) => {
+      const id = typeof convOrId === "string" ? convOrId : convOrId?.id;
+      if (id) openConversation(id);
     },
     onOpenChannel: (ch) => {
       state.activeTab = "channels";
       renderTabsAndFolders();
       openChannel(ch.id);
+    },
+    onOpenSafety: (convId, title) => {
+      openSafetyNumberModal(getModalCtx(), convId, title);
+    },
+    onOpenTheme: (convId) => {
+      openChatThemeModal(getModalCtx(), convId);
+    },
+    onThemeChanged: () => {
+      if (state.activeConvId) applyActiveChatTheme(state.activeConvId);
+    },
+    onRefresh: () => {
+      renderTabsAndFolders();
+      renderLockedVaultBar();
+      renderSidebarList();
+    },
+    onAddFolder: (name) => {
+      const clean = String(name || "").trim();
+      if (!clean || state.customFolders.includes(clean)) return;
+      state.customFolders = [...state.customFolders, clean];
+      saveCustomFolders(state.customFolders);
+      renderTabsAndFolders();
+      showToast(state.lang === "en" ? `Folder "${clean}" added` : `تم إنشاء مجلد "${clean}"`);
     },
     onLeftGroup: () => {
       closeActivePane();
@@ -171,7 +248,11 @@ function setTheme(theme) {
   localStorage.setItem("novachat_theme", state.theme);
   document.documentElement.setAttribute("data-theme", state.theme);
   const btn = $("auth-theme-btn");
-  if (btn) btn.textContent = state.theme === "dark" ? "☀️" : "🌙";
+  if (btn) {
+    clear(btn);
+    btn.appendChild(svgIcon(state.theme === "dark" ? "sun" : "moon", { size: 20 }));
+  }
+  if (state.activeConvId) applyActiveChatTheme(state.activeConvId);
 }
 
 function setText(id, val) {
@@ -218,21 +299,36 @@ function applyTranslations() {
   const privacyLink = $("auth-privacy-link");
   if (privacyLink) privacyLink.href = APP_CONFIG.privacyPolicyUrl;
 
+  const isEn = state.lang === "en";
   setPlaceholder("sidebar-search-input", t("searchPlaceholder"));
+  setText("smart-search-banner-label", isEn ? "Smart Search (Media, Links, Files, Starred)" : "البحث الذكي (الوسائط والروابط والملفات والمميزة)");
   setText("tab-chats", t("tabChats"));
-  setText("tab-channels", t("tabChannels"));
+  setText("tab-groups", isEn ? "Groups" : "المجموعات");
   setText("tab-calls", t("tabCalls"));
-  setText("sidebar-new-group-btn", `👥 ${t("newGroup")}`);
-  setText("sidebar-new-channel-btn", `📢 ${t("newChannel")}`);
+  setText("tab-channels", t("tabChannels"));
 
   setText("empty-title", t("emptyStateTitle"));
   setText("empty-subtitle", t("emptyStateSubtitle"));
-  setText("empty-e2ee", `🔒 ${t("encryptedFooter")}`);
+  setText("empty-new-chat-btn", isEn ? "New Chat" : "محادثة جديدة");
+  setText("empty-communities-btn", isEn ? "Communities" : "المجتمعات");
+  setText("empty-ai-btn", "Nova AI");
+  setText("empty-e2ee", t("encryptedFooter"));
   setPlaceholder("message-input", t("typeMessage"));
   setPlaceholder("channel-post-input", t("channelPostPlaceholder"));
   setText("channel-post-send", t("publishPost"));
   setText("cancel-record-btn", t("cancel"));
   setText("offline-banner", t("offlineNotice"));
+
+  const fab = $("sidebar-fab-btn");
+  if (fab) {
+    const label = state.activeTab === "groups"
+      ? t("newGroup")
+      : state.activeTab === "channels"
+      ? t("newChannel")
+      : (isEn ? "New Chat" : "محادثة جديدة");
+    fab.title = label;
+    fab.setAttribute("aria-label", label);
+  }
 }
 
 function stopQrPairing() {
@@ -408,8 +504,14 @@ function bindUserStreams(uid) {
       uid,
       (list) => {
         state.conversations = list;
-        if (state.activeTab === "chats") renderSidebarList();
-        if (state.activeConvId) updateChatHeader();
+        if (state.activeTab === "chats") renderTabsAndFolders();
+        renderLockedVaultBar();
+        if (state.activeTab === "chats" || state.activeTab === "groups") renderSidebarList();
+        if (state.activeConvId) {
+          updateChatHeader();
+          const activeConv = state.conversations.find((c) => c.id === state.activeConvId);
+          renderSavedWorkspaceBar(activeConv);
+        }
       },
       () => showToast(t("errorGeneric"))
     )
@@ -419,6 +521,7 @@ function bindUserStreams(uid) {
     subscribeIncomingRequests(uid, (reqs) => {
       state.requests = reqs;
       const badge = $("requests-badge");
+      if (!badge) return;
       if (reqs.length > 0) {
         badge.textContent = String(reqs.length);
         badge.classList.remove("hidden");
@@ -438,15 +541,35 @@ function bindUserStreams(uid) {
   unsubs.push(
     subscribePublicChannels((list) => {
       state.publicChannels = list;
-      if (state.activeTab === "channels") renderSidebarList();
+      if (state.activeTab === "channels") {
+        renderTabsAndFolders();
+        renderSidebarList();
+      }
     })
   );
 
   unsubs.push(
     subscribeMyChannels(uid, (list) => {
       state.myChannels = list;
-      if (state.activeTab === "channels") renderSidebarList();
+      if (state.activeTab === "channels") {
+        renderTabsAndFolders();
+        renderSidebarList();
+      }
       if (state.activeChannelId) updateChannelHeader();
+    })
+  );
+
+  unsubs.push(
+    subscribePublicCommunities((list) => {
+      state.publicCommunities = list;
+      if (state.activeTab === "groups") renderTabsAndFolders();
+    })
+  );
+
+  unsubs.push(
+    subscribeMyCommunities(uid, (list) => {
+      state.myCommunities = list;
+      if (state.activeTab === "groups") renderTabsAndFolders();
     })
   );
 
@@ -460,32 +583,119 @@ function bindUserStreams(uid) {
 
 function renderProfileHeader() {
   if (!state.myProfile) return;
-  renderAvatar($("me-avatar"), {
-    name: state.myProfile.displayName,
-    color: state.myProfile.avatarColor,
-    photoBase64: state.myProfile.profilePhotoBase64,
-    sizeClass: "sm"
-  });
-  $("me-name").textContent = state.myProfile.displayName || "NovaChat";
-  $("me-code").textContent = state.myInviteCode;
+  const avatarEl = $("me-avatar");
+  if (avatarEl) {
+    renderAvatar(avatarEl, {
+      name: state.myProfile.displayName,
+      color: state.myProfile.avatarColor,
+      photoBase64: state.myProfile.profilePhotoBase64,
+      sizeClass: "xs"
+    });
+  }
+  setText("me-name", state.myProfile.displayName || "NovaChat");
+  setText("me-code", state.myInviteCode);
 }
 
 function renderTabsAndFolders() {
-  $("tab-chats").classList.toggle("active", state.activeTab === "chats");
-  $("tab-channels").classList.toggle("active", state.activeTab === "channels");
-  $("tab-calls").classList.toggle("active", state.activeTab === "calls");
-  $("moments-strip").classList.toggle("hidden", state.activeTab !== "chats");
-  $("folder-chips").classList.toggle("hidden", state.activeTab !== "chats");
+  const isEn = state.lang === "en";
+  const uid = state.myProfile?.userId || "";
+  $("tab-chats")?.classList.toggle("active", state.activeTab === "chats");
+  $("tab-groups")?.classList.toggle("active", state.activeTab === "groups");
+  $("tab-calls")?.classList.toggle("active", state.activeTab === "calls");
+  $("tab-channels")?.classList.toggle("active", state.activeTab === "channels");
+
+  $("moments-strip")?.classList.toggle("hidden", state.activeTab !== "chats");
+  $("folder-chips")?.classList.toggle("hidden", state.activeTab !== "chats");
+  const actionRow = $("tab-action-row");
+  if (actionRow) {
+    actionRow.classList.toggle("hidden", state.activeTab !== "groups" && state.activeTab !== "channels");
+    clear(actionRow);
+    if (state.activeTab === "groups") {
+      actionRow.appendChild(
+        el("button", {
+          type: "button",
+          class: "action-card-btn primary",
+          onclick: () => openNewGroupModal(getModalCtx())
+        },
+        svgIcon("users", { size: 20 }),
+        el("div", { style: { minWidth: "0" } },
+          el("div", { class: "action-card-title", text: t("newGroup") }),
+          el("div", { class: "action-card-sub", text: isEn ? "Create or join" : "إنشاء أو انضمام" })
+        ))
+      );
+      actionRow.appendChild(
+        el("button", {
+          type: "button",
+          class: "action-card-btn",
+          onclick: () => openCommunitiesModal(getModalCtx())
+        },
+        svgIcon("hub", { size: 20 }),
+        el("div", { style: { minWidth: "0" } },
+          el("div", { class: "action-card-title", text: isEn ? "Communities" : "المجتمعات" }),
+          el("div", { class: "action-card-sub", text: isEn ? `${state.myCommunities.length} joined` : `${state.myCommunities.length} مشترك` })
+        ))
+      );
+    } else if (state.activeTab === "channels") {
+      actionRow.appendChild(
+        el("button", {
+          type: "button",
+          class: "action-card-btn primary",
+          onclick: () => openNewChannelModal(getModalCtx())
+        },
+        svgIcon("megaphone", { size: 20 }),
+        el("div", { style: { minWidth: "0" } },
+          el("div", { class: "action-card-title", text: t("newChannel") }),
+          el("div", { class: "action-card-sub", text: isEn ? "Broadcast updates" : "بث للأعضاء" })
+        ))
+      );
+      actionRow.appendChild(
+        el("button", {
+          type: "button",
+          class: "action-card-btn",
+          onclick: () => {
+            state.searchOpen = true;
+            $("sidebar-search-drawer")?.classList.remove("hidden");
+            $("sidebar-search-input")?.focus();
+          }
+        },
+        svgIcon("globe", { size: 20 }),
+        el("div", { style: { minWidth: "0" } },
+          el("div", { class: "action-card-title", text: isEn ? "Discover" : "استكشاف" }),
+          el("div", { class: "action-card-sub", text: isEn ? `${state.publicChannels.length} public` : `${state.publicChannels.length} عامة` })
+        ))
+      );
+    }
+  }
+
+  const fab = $("sidebar-fab-btn");
+  if (fab) {
+    const label = state.activeTab === "groups"
+      ? t("newGroup")
+      : state.activeTab === "channels"
+      ? t("newChannel")
+      : (isEn ? "New Chat" : "محادثة جديدة");
+    fab.title = label;
+    fab.setAttribute("aria-label", label);
+    fab.classList.toggle("hidden", state.activeTab === "calls");
+  }
 
   const chipsEl = $("folder-chips");
+  if (!chipsEl) return;
   clear(chipsEl);
-  const folders = [
+
+  const visibleConvs = state.conversations.filter((c) => !(c.lockedByIds || []).includes(uid));
+  const unreadCount = visibleConvs.filter(
+    (c) => !(c.archivedByIds || []).includes(uid) && ((c.unreadCount || {})[uid] || 0) > 0
+  ).length;
+  const archivedCount = visibleConvs.filter((c) => (c.archivedByIds || []).includes(uid)).length;
+
+  const builtIn = [
     ["all", t("folderAll")],
-    ["unread", t("folderUnread")],
-    ["groups", t("folderGroups")],
-    ["archived", t("folderArchived")]
+    ["unread", unreadCount > 0 ? `${t("folderUnread")} (${unreadCount})` : t("folderUnread")],
+    ["archived", archivedCount > 0 ? `${t("folderArchived")} (${archivedCount})` : t("folderArchived")]
   ];
-  for (const [id, label] of folders) {
+
+  for (const [id, label] of builtIn) {
     chipsEl.appendChild(
       el("button", {
         class: `chip${state.activeFolder === id ? " active" : ""}`,
@@ -499,6 +709,126 @@ function renderTabsAndFolders() {
       })
     );
   }
+
+  for (const folderName of state.customFolders) {
+    const key = `custom:${folderName}`;
+    chipsEl.appendChild(
+      el("button", {
+        class: `chip${state.activeFolder === key ? " active" : ""}`,
+        type: "button",
+        onclick: () => {
+          state.activeFolder = key;
+          renderTabsAndFolders();
+          renderSidebarList();
+        }
+      },
+      el("span", { text: folderName }),
+      el("span", {
+        class: "chip-del",
+        title: isEn ? "Remove folder" : "حذف المجلد",
+        text: "×",
+        onclick: (e) => {
+          e.stopPropagation();
+          state.customFolders = state.customFolders.filter((f) => f !== folderName);
+          saveCustomFolders(state.customFolders);
+          if (state.activeFolder === key) state.activeFolder = "all";
+          renderTabsAndFolders();
+          renderSidebarList();
+        }
+      }))
+    );
+  }
+
+  chipsEl.appendChild(
+    el("button", {
+      class: "chip chip-add",
+      type: "button",
+      title: isEn ? "Add Folder" : "إضافة مجلد",
+      "aria-label": isEn ? "Add Folder" : "إضافة مجلد",
+      onclick: () => openAddFolderModal(getModalCtx())
+    }, svgIcon("plus", { size: 15, strokeWidth: 2.3 }))
+  );
+
+  renderLockedVaultBar();
+}
+
+function makeConversationRow(conv, uid) {
+  const disp = getConversationDisplay(conv);
+  const unread = (conv.unreadCount || {})[uid] || 0;
+  const pinned = (conv.pinnedByIds || []).includes(uid);
+  const preview = conv.lastMessageText || (disp.isSelf ? t("myNotesSubtitle") : "");
+  const avatarNode = disp.isSelf
+    ? el("span", { class: "avatar md", style: { background: "linear-gradient(135deg, #00a884, #00796b)" } }, svgIcon("bookmark", { size: 20, filled: false }))
+    : disp.isGroup
+    ? el("span", { class: "avatar md", style: { background: disp.color } }, svgIcon("users", { size: 20 }))
+    : makeAvatarEl({ name: disp.title, color: disp.color, sizeClass: "md" });
+  return el("button", {
+    class: `list-item${state.activeConvId === conv.id ? " active" : ""}`,
+    type: "button",
+    onclick: () => openConversation(conv.id)
+  },
+  avatarNode,
+  el("div", { class: "list-item-body" },
+    el("div", { class: "list-item-top" },
+      el("span", { class: "list-item-title-wrap" },
+        el("span", { class: "list-item-title", text: disp.title })
+      ),
+      el("span", { class: `list-item-time${unread > 0 ? " has-unread" : ""}`, text: formatTime(tsMillis(conv.lastMessageTimestamp || conv.updatedAt), state.lang) })
+    ),
+    el("div", { class: "list-item-bottom" },
+      el("span", { class: "list-item-preview", text: preview }),
+      el("span", { class: "list-item-meta-end" },
+        pinned ? svgIcon("pin", { size: 13, className: "pin-indicator" }) : null,
+        unread > 0 ? el("span", { class: "unread-badge", text: String(unread) }) : null
+      )
+    )
+  ));
+}
+
+function renderLockedVaultBar() {
+  const bar = $("locked-vault-bar");
+  if (!bar) return;
+  clear(bar);
+  const uid = state.myProfile?.userId || "";
+  const lockedConvs = state.conversations.filter((c) => (c.lockedByIds || []).includes(uid));
+  if (state.activeTab !== "chats" || !lockedConvs.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const isEn = state.lang === "en";
+  bar.appendChild(
+    el("button", {
+      type: "button",
+      class: "locked-vault-header",
+      onclick: () => {
+        if (state.vaultUnlocked) {
+          state.vaultUnlocked = false;
+          renderLockedVaultBar();
+        } else {
+          openVaultPinModal(getModalCtx(), {
+            mode: "unlock",
+            onSuccess: () => {
+              state.vaultUnlocked = true;
+              renderLockedVaultBar();
+            }
+          });
+        }
+      }
+    },
+    el("span", { class: "vault-left" },
+      svgIcon(state.vaultUnlocked ? "unlock" : "lock", { size: 17 }),
+      el("span", { text: isEn ? `Locked Chats (${lockedConvs.length})` : `المحادثات المقفلة (${lockedConvs.length})` })
+    ),
+    svgIcon(state.vaultUnlocked ? "chevronUp" : "chevronDown", { size: 17 }))
+  );
+  if (state.vaultUnlocked) {
+    const listWrap = el("div", { class: "locked-vault-list" });
+    for (const conv of lockedConvs) {
+      listWrap.appendChild(makeConversationRow(conv, uid));
+    }
+    bar.appendChild(listWrap);
+  }
 }
 
 function renderMomentsStrip() {
@@ -509,14 +839,8 @@ function renderMomentsStrip() {
   const addRing = el(
     "div",
     { class: "moment-ring add" },
-    makeAvatarEl({
-      name: "+",
-      color: "transparent",
-      sizeClass: "sm"
-    })
+    svgIcon("plus", { size: 22, strokeWidth: 2.2 })
   );
-  addRing.firstChild.style.color = "var(--accent)";
-  addRing.firstChild.style.fontSize = "22px";
   strip.appendChild(
     el("button", {
       class: "moment-bubble",
@@ -579,13 +903,21 @@ function renderSidebarList() {
   const q = state.searchQuery.trim().toLowerCase();
   const uid = state.myProfile?.userId || "";
 
-  if (state.activeTab === "chats") {
+  if (state.activeTab === "chats" || state.activeTab === "groups") {
     let items = state.conversations.filter((c) => {
+      if ((c.lockedByIds || []).includes(uid)) return false;
+      const isGrp = c.isGroup || c.id.startsWith("group_");
+      if (state.activeTab === "groups") {
+        return isGrp;
+      }
       const archived = (c.archivedByIds || []).includes(uid);
       if (state.activeFolder === "archived") return archived;
       if (archived) return false;
-      if (state.activeFolder === "groups") return c.isGroup || c.id.startsWith("group_");
       if (state.activeFolder === "unread") return ((c.unreadCount || {})[uid] || 0) > 0;
+      if (state.activeFolder.startsWith("custom:")) {
+        const folderName = state.activeFolder.slice("custom:".length);
+        return (c.folderCategory || "") === folderName;
+      }
       return true;
     });
 
@@ -596,39 +928,35 @@ function renderSidebarList() {
       });
     }
 
+    items.sort((a, b) => {
+      const aPin = (a.pinnedByIds || []).includes(uid) ? 1 : 0;
+      const bPin = (b.pinnedByIds || []).includes(uid) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return tsMillis(b.lastMessageTimestamp || b.updatedAt) - tsMillis(a.lastMessageTimestamp || a.updatedAt);
+    });
+
     if (!items.length) {
+      const isEn = state.lang === "en";
       listEl.appendChild(
         el("div", { class: "sidebar-empty" },
-          el("div", { style: { fontWeight: "700", marginBottom: "6px" }, text: t("noChatsYet") }),
-          el("div", { text: t("noChatsHint") })
+          el("div", {
+            style: { fontWeight: "700", marginBottom: "6px" },
+            text: state.activeTab === "groups"
+              ? (isEn ? "No groups yet" : "لا توجد مجموعات بعد")
+              : t("noChatsYet")
+          }),
+          el("div", {
+            text: state.activeTab === "groups"
+              ? (isEn ? "Create a group or browse Communities above." : "أنشئ مجموعة جديدة أو استكشف المجتمعات بالأعلى.")
+              : t("noChatsHint")
+          })
         )
       );
       return;
     }
 
     for (const conv of items) {
-      const disp = getConversationDisplay(conv);
-      const unread = (conv.unreadCount || {})[uid] || 0;
-      const pinned = (conv.pinnedByIds || []).includes(uid);
-      const preview = conv.lastMessageText || (disp.isSelf ? t("myNotesSubtitle") : "");
-      listEl.appendChild(
-        el("button", {
-          class: `list-item${state.activeConvId === conv.id ? " active" : ""}`,
-          type: "button",
-          onclick: () => openConversation(conv.id)
-        },
-        makeAvatarEl({ name: disp.isSelf ? "★" : disp.title, color: disp.color, sizeClass: "md" }),
-        el("div", { class: "list-item-body" },
-          el("div", { class: "list-item-top" },
-            el("span", { class: "list-item-title", text: `${pinned ? "📌 " : ""}${disp.title}` }),
-            el("span", { class: "list-item-time", text: formatTime(tsMillis(conv.lastMessageTimestamp || conv.updatedAt), state.lang) })
-          ),
-          el("div", { class: "list-item-bottom" },
-            el("span", { class: "list-item-preview", text: preview }),
-            unread > 0 ? el("span", { class: "unread-badge", text: String(unread) }) : null
-          )
-        ))
-      );
+      listEl.appendChild(makeConversationRow(conv, uid));
     }
     return;
   }
@@ -654,7 +982,10 @@ function renderSidebarList() {
         makeAvatarEl({ name: ch.title || "C", color: ch.avatarColor || "#027eb5", photoBase64: ch.photoBase64, sizeClass: "md" }),
         el("div", { class: "list-item-body" },
           el("div", { class: "list-item-top" },
-            el("span", { class: "list-item-title", text: `${ch.title || "Channel"}${ch.isVerified ? " ✓" : ""}` }),
+            el("span", { class: "list-item-title-wrap" },
+              el("span", { class: "list-item-title", text: ch.title || "Channel" }),
+              ch.isVerified ? svgIcon("verified", { size: 15, className: "verified-icon" }) : null
+            ),
             el("span", { class: "list-item-time", text: formatTime(ch.lastPostTimestampMillis, state.lang) })
           ),
           el("div", { class: "list-item-bottom" },
@@ -678,10 +1009,12 @@ function renderSidebarList() {
   for (const call of state.calls) {
     const outgoing = call.callerId === uid;
     const label = outgoing ? t("outgoingCall") : t("incomingCall");
-    const icon = call.callType === "video" ? "📹" : "📞";
+    const callIcon = el("span", { class: "avatar md", style: { background: "rgba(2, 126, 181, 0.22)", color: "#53bdeb" } },
+      svgIcon(call.callType === "video" ? "video" : "phone", { size: 20 })
+    );
     listEl.appendChild(
       el("div", { class: "list-item", style: { cursor: "default" } },
-        makeAvatarEl({ name: icon, color: "#027eb5", sizeClass: "md" }),
+        callIcon,
         el("div", { class: "list-item-body" },
           el("div", { class: "list-item-top" },
             el("span", { class: "list-item-title", text: `${label} • ${call.status || ""}` }),
@@ -698,11 +1031,19 @@ function updateChatHeader() {
   if (!conv) return;
   const uid = state.myProfile?.userId || "";
   const disp = getConversationDisplay(conv);
-  renderAvatar($("chat-avatar"), {
-    name: disp.isSelf ? "★" : disp.title,
-    color: disp.color,
-    sizeClass: "sm"
-  });
+  const chatAvatar = $("chat-avatar");
+  if (disp.isSelf) {
+    clear(chatAvatar);
+    chatAvatar.className = "avatar sm";
+    chatAvatar.style.background = "linear-gradient(135deg, #00a884, #00796b)";
+    chatAvatar.appendChild(svgIcon("bookmark", { size: 18 }));
+  } else {
+    renderAvatar(chatAvatar, {
+      name: disp.title,
+      color: disp.color,
+      sizeClass: "sm"
+    });
+  }
   $("chat-title").textContent = disp.title;
   $("chat-subtitle").textContent = disp.isGroup
     ? `${(conv.participantIds || []).length} ${t("members")}`
@@ -718,9 +1059,103 @@ function updateChatHeader() {
 
   const pinned = (conv.pinnedByIds || []).includes(uid);
   const archived = (conv.archivedByIds || []).includes(uid);
-  $("chat-pin-btn").textContent = pinned ? "📍" : "📌";
+  $("chat-pin-btn").classList.toggle("is-active", pinned);
   $("chat-pin-btn").title = pinned ? t("unpin") : t("pin");
+  $("chat-archive-btn").classList.toggle("is-active", archived);
   $("chat-archive-btn").title = archived ? t("unarchive") : t("archive");
+}
+
+function applyActiveChatTheme(convId) {
+  const pane = $("main-pane");
+  const view = $("chat-view");
+  if (!pane || !view) return;
+  if (!convId) {
+    pane.style.background = "";
+    pane.classList.remove("no-doodle");
+    view.classList.remove("chat-theme-custom");
+    view.style.removeProperty("--custom-bubble-out");
+    view.style.removeProperty("--custom-bubble-out-text");
+    view.style.removeProperty("--custom-bubble-in");
+    view.style.removeProperty("--custom-bubble-in-text");
+    return;
+  }
+  const cfg = loadChatTheme(convId);
+  const preset = resolveChatThemePreset(cfg.presetId);
+  const isCustom = preset.id !== "default" || Boolean(cfg.customOutgoingHex);
+  const useAppDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const top = preset.isDark === null && !useAppDark ? preset.bgTopLight : preset.bgTop;
+  const bot = preset.isDark === null && !useAppDark ? preset.bgBottomLight : preset.bgBottom;
+  const outBg = cfg.customOutgoingHex || (preset.isDark === null && !useAppDark ? preset.outgoingLight : preset.outgoing);
+  const inBg = preset.isDark === null && !useAppDark ? preset.incomingLight : preset.incoming;
+
+  pane.classList.toggle("no-doodle", cfg.showDoodlePattern === false);
+  if (isCustom) {
+    pane.style.background = `linear-gradient(160deg, ${top}, ${bot})`;
+    view.classList.add("chat-theme-custom");
+    view.style.setProperty("--custom-bubble-out", outBg);
+    view.style.setProperty("--custom-bubble-out-text", isDarkHex(outBg) ? "#ffffff" : "#111b21");
+    view.style.setProperty("--custom-bubble-in", inBg);
+    view.style.setProperty("--custom-bubble-in-text", isDarkHex(inBg) ? "#e9edef" : "#111b21");
+  } else {
+    pane.style.background = "";
+    view.classList.remove("chat-theme-custom");
+    view.style.removeProperty("--custom-bubble-out");
+    view.style.removeProperty("--custom-bubble-out-text");
+    view.style.removeProperty("--custom-bubble-in");
+    view.style.removeProperty("--custom-bubble-in-text");
+  }
+}
+
+function isSelfNotesConv(conv) {
+  const uid = state.myProfile?.userId || "";
+  return Boolean(conv && (conv.isSelfChat || conv.id === `notes_${uid}`));
+}
+
+function renderSavedWorkspaceBar(conv) {
+  const bar = $("saved-workspace-bar");
+  if (!bar) return;
+  if (!isSelfNotesConv(conv)) {
+    bar.classList.add("hidden");
+    clear(bar);
+    return;
+  }
+  bar.classList.remove("hidden");
+  clear(bar);
+  const uid = state.myProfile?.userId || "";
+  const isEn = state.lang === "en";
+  const alive = state.messages.filter(
+    (m) => !(m.deletedByIds || []).includes(uid) && !m.isDeletedForEveryone && m.messageType !== "deleted"
+  );
+  const counts = { all: alive.length, tasks: 0, files: 0, links: 0, media: 0 };
+  for (const m of alive) {
+    const c = classifySavedWorkspace(m);
+    if (c.isTask) counts.tasks++;
+    if (c.isFile) counts.files++;
+    if (c.hasUrl) counts.links++;
+    if (c.isMedia) counts.media++;
+  }
+  const tabs = [
+    ["all", isEn ? "All" : "الكل", counts.all, "bookmark"],
+    ["tasks", isEn ? "Tasks" : "المهام", counts.tasks, "check"],
+    ["files", isEn ? "Files" : "الملفات", counts.files, "file"],
+    ["links", isEn ? "Links" : "الروابط", counts.links, "link"],
+    ["media", isEn ? "Media" : "الوسائط", counts.media, "image"]
+  ];
+  for (const [key, label, count, iconName] of tabs) {
+    bar.appendChild(
+      el("button", {
+        type: "button",
+        class: `chip${state.savedFilter === key ? " active" : ""}`,
+        onclick: () => {
+          state.savedFilter = key;
+          renderSavedWorkspaceBar(conv);
+          renderMessages();
+        }
+      },
+      svgIcon(iconName, { size: 13 }),
+      el("span", { text: `${label} (${count})` }))
+    );
+  }
 }
 
 function openConversation(convId) {
@@ -728,15 +1163,20 @@ function openConversation(convId) {
   state.activeChannelId = null;
   state.replyTo = null;
   state.editingMsg = null;
+  state.savedFilter = "all";
   updateContextBar();
 
-  $("empty-state").classList.add("hidden");
-  $("channel-view").classList.add("hidden");
-  $("chat-view").classList.remove("hidden");
-  $("app-shell").classList.add("showing-chat");
+  $("empty-state")?.classList.add("hidden");
+  $("channel-view")?.classList.add("hidden");
+  $("chat-view")?.classList.remove("hidden");
+  $("app-shell")?.classList.add("showing-chat");
 
+  const conv = state.conversations.find((c) => c.id === convId);
+  applyActiveChatTheme(convId);
   updateChatHeader();
+  renderSavedWorkspaceBar(conv);
   renderSidebarList();
+  renderLockedVaultBar();
   markConversationRead(convId, state.myProfile.userId);
 
   msgUnsub?.();
@@ -745,6 +1185,8 @@ function openConversation(convId) {
     convId,
     (items) => {
       state.messages = items;
+      const currentConv = state.conversations.find((c) => c.id === convId);
+      renderSavedWorkspaceBar(currentConv);
       renderMessages();
       markConversationRead(convId, state.myProfile.userId);
     },
@@ -755,15 +1197,19 @@ function openConversation(convId) {
 function closeActivePane() {
   state.activeConvId = null;
   state.activeChannelId = null;
+  state.savedFilter = "all";
   msgUnsub?.();
   msgUnsub = null;
   channelPostsUnsub?.();
   channelPostsUnsub = null;
-  $("chat-view").classList.add("hidden");
-  $("channel-view").classList.add("hidden");
-  $("empty-state").classList.remove("hidden");
-  $("app-shell").classList.remove("showing-chat");
+  applyActiveChatTheme(null);
+  $("saved-workspace-bar")?.classList.add("hidden");
+  $("chat-view")?.classList.add("hidden");
+  $("channel-view")?.classList.add("hidden");
+  $("empty-state")?.classList.remove("hidden");
+  $("app-shell")?.classList.remove("showing-chat");
   renderSidebarList();
+  renderLockedVaultBar();
 }
 
 function updateContextBar() {
@@ -806,14 +1252,29 @@ async function resolveMediaElement(msg, convId) {
         }
         clear(placeholder);
         if (type === "image") {
-          placeholder.appendChild(el("img", { class: "msg-media-img", src: blobUrl, alt: msg.caption || t("photoMessage"), onclick: () => window.open(blobUrl, "_blank", "noopener,noreferrer") }));
+          placeholder.appendChild(el("img", {
+            class: "msg-media-img",
+            src: blobUrl,
+            alt: msg.caption || t("photoMessage"),
+            loading: "lazy",
+            onclick: (e) => {
+              e.stopPropagation();
+              openImageLightbox(blobUrl, msg.caption || msg.fileName || t("photoMessage"));
+            }
+          }));
         } else if (type === "audio" || type === "voice") {
           placeholder.appendChild(el("audio", { class: "msg-audio", controls: true, src: blobUrl }));
         } else {
-          placeholder.appendChild(el("a", { class: "msg-file-link", href: blobUrl, download: msg.fileName || "file", text: `📄 ${msg.fileName || t("openFile")}` }));
+          placeholder.appendChild(el("a", {
+            class: "msg-file-link",
+            href: blobUrl,
+            download: msg.fileName || "file",
+            onclick: (e) => e.stopPropagation()
+          }, svgIcon("file", { size: 17 }), el("span", { text: msg.fileName || t("openFile") })));
         }
       } catch {
-        placeholder.textContent = `📎 ${msg.fileName || t("fileMessage")}`;
+        clear(placeholder);
+        placeholder.appendChild(el("span", { class: "msg-deleted-row" }, svgIcon("paperclip", { size: 15 }), el("span", { text: msg.fileName || t("fileMessage") })));
       }
     })();
     return placeholder;
@@ -821,19 +1282,34 @@ async function resolveMediaElement(msg, convId) {
 
   if (type === "image") {
     const src = safeImageSrc(raw);
-    return src ? el("img", { class: "msg-media-img", src, alt: msg.caption || t("photoMessage"), onclick: () => window.open(src, "_blank", "noopener,noreferrer") }) : el("div", { text: `🖼️ ${t("photoMessage")}` });
+    return src
+      ? el("img", {
+          class: "msg-media-img",
+          src,
+          alt: msg.caption || t("photoMessage"),
+          loading: "lazy",
+          onclick: (e) => {
+            e.stopPropagation();
+            openImageLightbox(src, msg.caption || msg.fileName || t("photoMessage"));
+          }
+        })
+      : el("div", { class: "msg-deleted-row" }, svgIcon("image", { size: 16 }), el("span", { text: t("photoMessage") }));
   }
   if (type === "audio" || type === "voice") {
     const src = safeAudioSrc(raw);
-    return src ? el("audio", { class: "msg-audio", controls: true, src }) : el("div", { text: `🎤 ${t("voiceMessage")}` });
+    return src
+      ? el("audio", { class: "msg-audio", controls: true, src, onclick: (e) => e.stopPropagation() })
+      : el("div", { class: "msg-deleted-row" }, svgIcon("mic", { size: 16 }), el("span", { text: t("voiceMessage") }));
   }
   if (type === "file") {
     const href = safeFileDataUrl(raw, msg.fileName);
-    const label = `📄 ${msg.fileName || t("fileMessage")}${msg.fileSize ? ` (${msg.fileSize})` : ""}`;
-    return href ? el("a", { class: "msg-file-link", href, download: msg.fileName || "file", text: label }) : el("div", { text: label });
+    const label = `${msg.fileName || t("fileMessage")}${msg.fileSize ? ` (${msg.fileSize})` : ""}`;
+    return href
+      ? el("a", { class: "msg-file-link", href, download: msg.fileName || "file", onclick: (e) => e.stopPropagation() }, svgIcon("file", { size: 17 }), el("span", { text: label }))
+      : el("div", { class: "msg-deleted-row" }, svgIcon("file", { size: 16 }), el("span", { text: label }));
   }
   if (type === "video") {
-    return el("div", { class: "msg-text", text: `🎬 ${msg.caption || t("videoMessage")}` });
+    return el("div", { class: "msg-deleted-row" }, svgIcon("video", { size: 16 }), el("span", { text: msg.caption || t("videoMessage") }));
   }
   return null;
 }
@@ -843,15 +1319,26 @@ function renderMessages() {
   const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 140;
   clear(container);
 
-  container.appendChild(el("div", { class: "e2ee-banner", text: `🔒 ${t("e2eeBanner")}` }));
+  container.appendChild(el("div", { class: "e2ee-banner" }, svgIcon("lock", { size: 14 }), el("span", { text: t("e2eeBanner") })));
 
   const uid = state.myProfile?.userId || "";
   const conv = state.conversations.find((c) => c.id === state.activeConvId);
   const isGroup = conv && (conv.isGroup || conv.id.startsWith("group_"));
+  const inSelfNotes = isSelfNotesConv(conv);
   let lastDateKey = "";
+  let renderedCount = 0;
 
   for (const msg of state.messages) {
     if ((msg.deletedByIds || []).includes(uid)) continue;
+    if (inSelfNotes && state.savedFilter !== "all") {
+      if (msg.isDeletedForEveryone || msg.messageType === "deleted") continue;
+      const cls = classifySavedWorkspace(msg);
+      if (state.savedFilter === "tasks" && !cls.isTask) continue;
+      if (state.savedFilter === "files" && !cls.isFile) continue;
+      if (state.savedFilter === "links" && !cls.hasUrl) continue;
+      if (state.savedFilter === "media" && !cls.isMedia) continue;
+    }
+    renderedCount++;
     const ms = tsMillis(msg.createdAt) || Date.now();
     const d = new Date(ms);
     const dateKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
@@ -862,7 +1349,17 @@ function renderMessages() {
 
     const isOut = msg.senderId === uid;
     const isDeleted = msg.isDeletedForEveryone || msg.messageType === "deleted";
-    const bubble = el("div", { class: `msg-bubble${isDeleted ? " deleted" : ""}` });
+    const isImageBubble = !isDeleted && !msg.isViewOnce && msg.messageType === "image";
+    const bubble = el("div", {
+      class: `msg-bubble${isDeleted ? " deleted" : ""}${isImageBubble ? " media-only" : ""}`,
+      onclick: (e) => {
+        if (isDeleted) return;
+        e.stopPropagation();
+        const wasSelected = bubble.classList.contains("is-selected");
+        document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
+        if (!wasSelected) bubble.classList.add("is-selected");
+      }
+    });
 
     if (isGroup && !isOut && !isDeleted) {
       bubble.appendChild(el("div", { class: "msg-sender", text: msg.isAnonymous ? (msg.anonymousAlias || "Anonymous") : (msg.senderName || "Member") }));
@@ -878,20 +1375,20 @@ function renderMessages() {
     }
 
     if (isDeleted) {
-      bubble.appendChild(el("div", { class: "msg-text", text: `🚫 ${t("deletedMessage")}` }));
+      bubble.appendChild(el("div", { class: "msg-deleted-row" }, svgIcon("ban", { size: 15 }), el("span", { text: t("deletedMessage") })));
     } else if (msg.isViewOnce) {
-      bubble.appendChild(el("div", { class: "msg-text", text: `👁️ ${t("viewOnceMessage")}` }));
+      bubble.appendChild(el("div", { class: "msg-deleted-row" }, svgIcon("eye", { size: 15 }), el("span", { text: t("viewOnceMessage") })));
     } else if ((msg.messageType || "text") === "text") {
       bubble.appendChild(el("div", { class: "msg-text", text: msg.plainText || "" }));
     } else {
       resolveMediaElement(msg, state.activeConvId).then((node) => {
         if (!node) return;
-        const metaNode = bubble.querySelector(".msg-meta");
+        const metaNode = bubble.querySelector(".msg-caption, .msg-meta");
         if (metaNode) bubble.insertBefore(node, metaNode);
         else bubble.appendChild(node);
       });
       if (msg.caption) {
-        bubble.appendChild(el("div", { class: "msg-text", text: msg.caption }));
+        bubble.appendChild(el("div", { class: "msg-text msg-caption", text: msg.caption }));
       }
     }
 
@@ -907,33 +1404,44 @@ function renderMessages() {
             class: "reaction-pill",
             type: "button",
             text: cnt > 1 ? `${emoji} ${cnt}` : emoji,
-            onclick: () => toggleMessageReaction(state.activeConvId, msg, uid, emoji)
+            onclick: (e) => {
+              e.stopPropagation();
+              toggleMessageReaction(state.activeConvId, msg, uid, emoji);
+            }
           })
         );
       }
       bubble.appendChild(reactRow);
     }
 
-    // Meta line
+    // Meta line with crisp vector ticks
     const meta = el("div", { class: "msg-meta" },
-      msg.isPinned ? el("span", { text: "📌" }) : null,
-      msg.isStarred ? el("span", { text: "⭐" }) : null,
+      msg.isPinned ? svgIcon("pin", { size: 12, className: "meta-pin" }) : null,
+      msg.isStarred ? svgIcon("star", { size: 12, className: "meta-star", filled: true }) : null,
       msg.isEdited && !isDeleted ? el("span", { text: t("edited") }) : null,
       el("span", { text: formatTime(ms, state.lang) }),
-      isOut ? el("span", { text: msg.status === "read" ? "✓✓" : "✓" }) : null
+      isOut
+        ? svgIcon(msg.status === "read" ? "checks" : "check", {
+            size: 14,
+            className: msg.status === "read" ? "read-tick" : "sent-tick",
+            strokeWidth: 2.1
+          })
+        : null
     );
     bubble.appendChild(meta);
 
-    // Quick actions
+    // Floating quick actions pill (hidden until hover on desktop or tap on tablet/mobile)
     if (!isDeleted) {
       const canDeleteAll = isOut && Date.now() - ms <= APP_CONFIG.deleteForEveryoneWindowMs;
-      const actions = el("div", { class: "msg-quick-actions" },
-        el("button", { class: "mini-action", type: "button", text: "❤️", onclick: () => toggleMessageReaction(state.activeConvId, msg, uid, "❤️") }),
-        el("button", { class: "mini-action", type: "button", text: "👍", onclick: () => toggleMessageReaction(state.activeConvId, msg, uid, "👍") }),
+      const closePill = () => bubble.classList.remove("is-selected");
+      const actions = el("div", { class: "msg-quick-actions", onclick: (e) => e.stopPropagation() },
+        el("button", { class: "mini-action", type: "button", text: "❤️", title: "❤️", onclick: () => { toggleMessageReaction(state.activeConvId, msg, uid, "❤️"); closePill(); } }),
+        el("button", { class: "mini-action", type: "button", text: "👍", title: "👍", onclick: () => { toggleMessageReaction(state.activeConvId, msg, uid, "👍"); closePill(); } }),
         el("button", {
           class: "mini-action",
           type: "button",
-          text: t("reply"),
+          title: t("reply"),
+          "aria-label": t("reply"),
           onclick: () => {
             state.editingMsg = null;
             state.replyTo = {
@@ -942,50 +1450,53 @@ function renderMessages() {
               preview: (msg.plainText || msg.caption || msg.messageType || "").slice(0, 100)
             };
             updateContextBar();
+            closePill();
           }
-        }),
+        }, svgIcon("reply", { size: 15 })),
         (msg.messageType || "text") === "text" && isOut
           ? el("button", {
               class: "mini-action",
               type: "button",
-              text: t("edit"),
+              title: t("edit"),
+              "aria-label": t("edit"),
               onclick: () => {
                 state.replyTo = null;
                 state.editingMsg = msg;
                 updateContextBar();
+                closePill();
               }
-            })
+            }, svgIcon("edit", { size: 15 }))
           : null,
         el("button", {
           class: "mini-action",
           type: "button",
-          text: msg.isStarred ? "★" : "☆",
           title: msg.isStarred ? t("unstar") : t("star"),
-          onclick: () => toggleMessageStar(state.activeConvId, msg.id, !msg.isStarred)
-        }),
+          "aria-label": msg.isStarred ? t("unstar") : t("star"),
+          onclick: () => { toggleMessageStar(state.activeConvId, msg.id, !msg.isStarred); closePill(); }
+        }, svgIcon("star", { size: 15, filled: Boolean(msg.isStarred) })),
         conv
           ? el("button", {
               class: "mini-action",
               type: "button",
-              text: "📌",
               title: msg.isPinned ? t("unpin") : t("pin"),
-              onclick: () => toggleMessagePin(conv, msg.id, !msg.isPinned)
-            })
+              "aria-label": msg.isPinned ? t("unpin") : t("pin"),
+              onclick: () => { toggleMessagePin(conv, msg.id, !msg.isPinned); closePill(); }
+            }, svgIcon("pin", { size: 15 }))
           : null,
         el("button", {
-          class: "mini-action",
+          class: "mini-action danger",
           type: "button",
-          text: "🗑",
           title: t("deleteForMe"),
-          onclick: () => deleteMessageForMe(state.activeConvId, msg.id, uid)
-        }),
+          "aria-label": t("deleteForMe"),
+          onclick: () => { deleteMessageForMe(state.activeConvId, msg.id, uid); closePill(); }
+        }, svgIcon("trash", { size: 15 })),
         canDeleteAll
           ? el("button", {
-              class: "mini-action",
+              class: "mini-action danger",
               type: "button",
-              style: { color: "#ff8a80" },
+              style: { fontSize: "11px", fontWeight: "700", padding: "0 8px" },
               text: t("deleteForEveryone"),
-              onclick: () => deleteMessageForEveryone(state.activeConvId, msg.id)
+              onclick: () => { deleteMessageForEveryone(state.activeConvId, msg.id); closePill(); }
             })
           : null
       );
@@ -993,6 +1504,12 @@ function renderMessages() {
     }
 
     container.appendChild(el("div", { class: `msg-row ${isOut ? "out" : "in"}` }, bubble));
+  }
+
+  if (inSelfNotes && state.savedFilter !== "all" && renderedCount === 0) {
+    container.appendChild(
+      el("div", { class: "date-divider", style: { marginTop: "24px" }, text: state.lang === "en" ? "No items in this category yet." : "لا توجد عناصر في هذا التصنيف بعد." })
+    );
   }
 
   if (nearBottom || container.scrollTop === 0) {
@@ -1033,10 +1550,11 @@ function openChannel(channelId) {
   msgUnsub?.();
   msgUnsub = null;
 
-  $("empty-state").classList.add("hidden");
-  $("chat-view").classList.add("hidden");
-  $("channel-view").classList.remove("hidden");
-  $("app-shell").classList.add("showing-chat");
+  applyActiveChatTheme(null);
+  $("empty-state")?.classList.add("hidden");
+  $("chat-view")?.classList.add("hidden");
+  $("channel-view")?.classList.remove("hidden");
+  $("app-shell")?.classList.add("showing-chat");
 
   updateChannelHeader();
   renderSidebarList();
@@ -1177,7 +1695,12 @@ async function toggleVoiceRecording() {
       clearInterval(state.recordTimerId);
       $("recording-indicator").classList.add("hidden");
       $("message-input").classList.remove("hidden");
-      $("voice-btn").textContent = "🎤";
+      const vBtn = $("voice-btn");
+      if (vBtn) {
+        clear(vBtn);
+        vBtn.classList.remove("is-active");
+        vBtn.appendChild(svgIcon("mic", { size: 21 }));
+      }
       const duration = state.recordSeconds;
       if (state.recordCancelled || state.recordChunks.length === 0) return;
 
@@ -1212,7 +1735,12 @@ async function toggleVoiceRecording() {
     recorder.start();
     $("message-input").classList.add("hidden");
     $("recording-indicator").classList.remove("hidden");
-    $("voice-btn").textContent = "⏹";
+    const vBtn = $("voice-btn");
+    if (vBtn) {
+      clear(vBtn);
+      vBtn.classList.add("is-active");
+      vBtn.appendChild(svgIcon("stop", { size: 18 }));
+    }
     $("recording-timer").textContent = "00:00";
     state.recordTimerId = setInterval(() => {
       state.recordSeconds += 1;
@@ -1228,9 +1756,13 @@ function renderAll() {
   renderProfileHeader();
   renderTabsAndFolders();
   renderMomentsStrip();
+  renderLockedVaultBar();
   renderSidebarList();
   if (state.activeConvId) {
+    applyActiveChatTheme(state.activeConvId);
     updateChatHeader();
+    const conv = state.conversations.find((c) => c.id === state.activeConvId);
+    renderSavedWorkspaceBar(conv);
     renderMessages();
   }
   if (state.activeChannelId) {
@@ -1320,61 +1852,92 @@ function bindEvents() {
     handleGoogleSignIn($("auth-google-btn"));
   });
 
-  $("open-settings-btn").addEventListener("click", () => openSettingsModal(getModalCtx()));
-  $("open-requests-btn").addEventListener("click", () => openRequestsModal(getModalCtx()));
-  $("open-ai-btn").addEventListener("click", () => openNovaAiModal(getModalCtx()));
-  $("open-new-chat-btn").addEventListener("click", () => openNewChatModal(getModalCtx()));
-  $("sidebar-new-group-btn").addEventListener("click", () => openNewGroupModal(getModalCtx()));
-  $("sidebar-new-channel-btn").addEventListener("click", () => openNewChannelModal(getModalCtx()));
+  onEl("open-settings-btn", "click", () => openSettingsModal(getModalCtx()));
+  onEl("open-profile-btn", "click", () => openProfileModal(getModalCtx()));
+  onEl("open-linked-devices-btn", "click", () => openLinkedDevicesModal(getModalCtx()));
+  onEl("open-requests-btn", "click", () => openRequestsModal(getModalCtx()));
+  onEl("open-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
+  onEl("empty-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
+  onEl("empty-new-chat-btn", "click", () => openNewChatModal(getModalCtx()));
+  onEl("empty-communities-btn", "click", () => openCommunitiesModal(getModalCtx()));
+  onEl("open-smart-search-btn", "click", () => openSmartSearchModal(getModalCtx()));
 
-  $("sidebar-search-input").addEventListener("input", (e) => {
+  onEl("toggle-search-btn", "click", () => {
+    state.searchOpen = !state.searchOpen;
+    const drawer = $("sidebar-search-drawer");
+    drawer?.classList.toggle("hidden", !state.searchOpen);
+    if (state.searchOpen) {
+      $("sidebar-search-input")?.focus();
+    } else {
+      state.searchQuery = "";
+      const inp = $("sidebar-search-input");
+      if (inp) inp.value = "";
+      renderSidebarList();
+    }
+  });
+
+  onEl("sidebar-fab-btn", "click", () => {
+    if (state.activeTab === "groups") openNewGroupModal(getModalCtx());
+    else if (state.activeTab === "channels") openNewChannelModal(getModalCtx());
+    else openNewChatModal(getModalCtx());
+  });
+
+  onEl("sidebar-search-input", "input", (e) => {
     state.searchQuery = e.target.value;
     renderSidebarList();
   });
 
-  $("tab-chats").addEventListener("click", () => {
+  onEl("tab-chats", "click", () => {
     state.activeTab = "chats";
     renderTabsAndFolders();
     renderSidebarList();
   });
-  $("tab-channels").addEventListener("click", () => {
-    state.activeTab = "channels";
+  onEl("tab-groups", "click", () => {
+    state.activeTab = "groups";
     renderTabsAndFolders();
     renderSidebarList();
   });
-  $("tab-calls").addEventListener("click", () => {
+  onEl("tab-calls", "click", () => {
     state.activeTab = "calls";
     renderTabsAndFolders();
     renderSidebarList();
   });
+  onEl("tab-channels", "click", () => {
+    state.activeTab = "channels";
+    renderTabsAndFolders();
+    renderSidebarList();
+  });
 
-  $("chat-back-btn").addEventListener("click", closeActivePane);
-  $("channel-back-btn").addEventListener("click", closeActivePane);
+  onEl("chat-back-btn", "click", closeActivePane);
+  onEl("channel-back-btn", "click", closeActivePane);
 
-  $("chat-safety-btn").addEventListener("click", () => {
+  onEl("chat-theme-btn", "click", () => {
+    if (!state.activeConvId) return;
+    openChatThemeModal(getModalCtx(), state.activeConvId);
+  });
+
+  onEl("chat-safety-btn", "click", () => {
     const conv = state.conversations.find((c) => c.id === state.activeConvId);
     if (!conv) return;
     openSafetyNumberModal(getModalCtx(), conv.id, getConversationDisplay(conv).title);
   });
 
-  $("chat-header-info").addEventListener("click", () => {
+  const openActiveChatInfo = () => {
     const conv = state.conversations.find((c) => c.id === state.activeConvId);
     if (!conv) return;
-    if (conv.isGroup || conv.id.startsWith("group_")) {
-      openGroupInfoModal(getModalCtx(), conv);
-    } else {
-      openSafetyNumberModal(getModalCtx(), conv.id, getConversationDisplay(conv).title);
-    }
-  });
+    openChatInfoAndGalleryModal(getModalCtx(), conv);
+  };
+  onEl("chat-header-info", "click", openActiveChatInfo);
+  onEl("chat-info-btn", "click", openActiveChatInfo);
 
-  $("chat-pin-btn").addEventListener("click", () => {
+  onEl("chat-pin-btn", "click", () => {
     const conv = state.conversations.find((c) => c.id === state.activeConvId);
     if (!conv) return;
     const pinned = (conv.pinnedByIds || []).includes(state.myProfile.userId);
     toggleConversationFlag(conv.id, "pinnedByIds", state.myProfile.userId, !pinned);
   });
 
-  $("chat-archive-btn").addEventListener("click", () => {
+  onEl("chat-archive-btn", "click", () => {
     const conv = state.conversations.find((c) => c.id === state.activeConvId);
     if (!conv) return;
     const archived = (conv.archivedByIds || []).includes(state.myProfile.userId);
@@ -1458,8 +2021,15 @@ function bindEvents() {
   $("modal-overlay").addEventListener("click", (e) => {
     if (e.target.id === "modal-overlay") closeModal();
   });
+  document.addEventListener("click", () => {
+    document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
+  });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeModal();
+    if (e.key === "Escape") {
+      closeModal();
+      document.getElementById("novachat-lightbox")?.remove();
+      document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
+    }
   });
 
   const updateOnline = () => $("offline-banner").classList.toggle("hidden", navigator.onLine);
@@ -1495,8 +2065,16 @@ subscribeAuth(async (user) => {
     state.myProfile = null;
     state.activeConvId = null;
     state.activeChannelId = null;
-    $("app-shell").classList.add("hidden");
-    $("auth-screen").classList.remove("hidden");
+    state.conversations = [];
+    state.myCommunities = [];
+    state.publicCommunities = [];
+    state.messages = [];
+    state.channelPosts = [];
+    state.vaultUnlocked = false;
+    state.savedFilter = "all";
+    applyActiveChatTheme(null);
+    $("app-shell")?.classList.add("hidden");
+    $("auth-screen")?.classList.remove("hidden");
     if (state.authMode === "qr") startQrPairing();
     return;
   }

@@ -1124,6 +1124,81 @@ export function subscribeCallHistory(uid, onData) {
   );
 }
 
+/* ==================== COMMUNITIES (REAL FIRESTORE) ==================== */
+
+export function subscribePublicCommunities(onData) {
+  const q = query(
+    collection(db, "communities"),
+    where("isPublic", "==", true),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => ((b.memberIds || []).length) - ((a.memberIds || []).length));
+      onData(list);
+    },
+    () => onData([])
+  );
+}
+
+export function subscribeMyCommunities(uid, onData) {
+  const q = query(
+    collection(db, "communities"),
+    where("memberIds", "array-contains", uid),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (b.createdAtMillis || 0) - (a.createdAtMillis || 0));
+      onData(list);
+    },
+    () => onData([])
+  );
+}
+
+export async function createCommunity(myProfile, { title, description = "", isPublic = true }) {
+  const uid = myProfile.userId;
+  const now = Date.now();
+  const randSuffix = createRandomId("c", 6).split("_").pop();
+  const commId = `comm_${now}_${randSuffix}`;
+  const inviteCode = `NCC-${createRandomId("i", 6).split("_").pop().toUpperCase()}`;
+  const docData = {
+    id: commId,
+    title: String(title || "").trim().slice(0, 100),
+    description: String(description || "").trim().slice(0, 400),
+    avatarColor: "#00A884",
+    ownerId: uid,
+    adminIds: [uid],
+    memberIds: [uid],
+    announcementChannelId: "",
+    linkedGroupIds: [],
+    inviteCode,
+    isPublic: Boolean(isPublic),
+    createdAtMillis: now
+  };
+  await setDoc(doc(db, "communities", commId), docData);
+  return docData;
+}
+
+export async function joinOrLeaveCommunity(community, uid, join) {
+  if (!join && uid === community.ownerId) return;
+  const current = Array.isArray(community.memberIds) ? community.memberIds : [];
+  const next = join
+    ? Array.from(new Set([...current, uid]))
+    : current.filter((id) => id !== uid);
+  await updateDoc(doc(db, "communities", community.id), { memberIds: next });
+}
+
+export async function setConversationFolder(convId, folderCategory) {
+  await updateDoc(doc(db, "conversations", convId), {
+    folderCategory: String(folderCategory || "الكل").trim().slice(0, 40)
+  });
+}
+
 /* ==================== NOVA AI (Optional Proxy) ==================== */
 
 export async function askNovaAiProxy(promptText) {
