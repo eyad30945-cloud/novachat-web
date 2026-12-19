@@ -170,49 +170,65 @@ function setTheme(theme) {
   if (btn) btn.textContent = state.theme === "dark" ? "☀️" : "🌙";
 }
 
+function setText(id, val) {
+  const node = $(id);
+  if (node) node.textContent = val;
+}
+
+function setPlaceholder(id, val) {
+  const node = $(id);
+  if (node) node.placeholder = val;
+}
+
+function onEl(id, event, handler) {
+  const node = $(id);
+  if (node) node.addEventListener(event, handler);
+}
+
 function applyTranslations() {
-  $("auth-app-name").textContent = t("appName");
-  $("auth-tagline").textContent = t("tagline");
-  $("auth-subtitle").textContent = t("authSubtitle");
-  $("auth-tab-login").textContent = t("signIn");
-  $("auth-tab-register").textContent = t("createAccount");
-  $("auth-tab-qr").textContent = t("authTabQr");
-  $("qr-title").textContent = t("qrScanTitle");
-  $("qr-hint").textContent = t("qrScanHint");
-  $("qr-code-label").textContent = t("qrCodeLabel");
-  $("qr-copy-btn").textContent = t("copy");
-  $("qr-refresh-btn").textContent = t("qrRefresh");
-  $("qr-finish-hint").textContent = t("qrFinishAuthHint");
-  $("qr-continue-google-btn").textContent = t("googleSignIn");
-  $("qr-security-note").textContent = t("qrSecurityNote");
-  if (!state.qrApproved) $("qr-status").textContent = t("qrWaiting");
-  $("lbl-auth-name").textContent = t("displayName");
-  $("lbl-auth-email").textContent = t("email");
-  $("lbl-auth-password").textContent = t("password");
-  $("lbl-auth-phone").textContent = t("phoneOptional");
-  $("auth-submit-btn").textContent = state.authMode === "login" ? t("signIn") : t("createAccount");
-  $("auth-reset-btn").textContent = t("resetPassword");
-  $("auth-or").textContent = t("orContinue");
-  $("lbl-google-btn").textContent = t("googleSignIn");
-  $("auth-encrypted-footer").textContent = t("encryptedFooter");
-  $("auth-privacy-link").textContent = t("privacyPolicy");
-  $("auth-privacy-link").href = APP_CONFIG.privacyPolicyUrl;
+  setText("auth-app-name", t("appName"));
+  setText("auth-tagline", t("tagline"));
+  setText("auth-subtitle", t("authSubtitle"));
+  setText("auth-tab-login", t("signIn"));
+  setText("auth-tab-register", t("createAccount"));
+  setText("auth-tab-qr", t("authTabQr"));
+  setText("qr-title", t("qrScanTitle"));
+  setText("qr-hint", t("qrScanHint"));
+  setText("qr-code-label", t("qrCodeLabel"));
+  setText("qr-copy-btn", t("copy"));
+  setText("qr-refresh-btn", t("qrRefresh"));
+  setText("qr-finish-hint", t("qrFinishAuthHint"));
+  setText("qr-continue-google-btn", t("googleSignIn"));
+  setText("qr-security-note", t("qrSecurityNote"));
+  if (!state.qrApproved) setText("qr-status", t("qrWaiting"));
+  setText("lbl-auth-name", t("displayName"));
+  setText("lbl-auth-email", t("email"));
+  setText("lbl-auth-password", t("password"));
+  setText("lbl-auth-phone", t("phoneOptional"));
+  setText("auth-submit-btn", state.authMode === "login" ? t("signIn") : t("createAccount"));
+  setText("auth-reset-btn", t("resetPassword"));
+  setText("auth-or", t("orContinue"));
+  setText("lbl-google-btn", t("googleSignIn"));
+  setText("auth-encrypted-footer", t("encryptedFooter"));
+  setText("auth-privacy-link", t("privacyPolicy"));
+  const privacyLink = $("auth-privacy-link");
+  if (privacyLink) privacyLink.href = APP_CONFIG.privacyPolicyUrl;
 
-  $("sidebar-search-input").placeholder = t("searchPlaceholder");
-  $("tab-chats").textContent = t("tabChats");
-  $("tab-channels").textContent = t("tabChannels");
-  $("tab-calls").textContent = t("tabCalls");
-  $("sidebar-new-group-btn").textContent = `👥 ${t("newGroup")}`;
-  $("sidebar-new-channel-btn").textContent = `📢 ${t("newChannel")}`;
+  setPlaceholder("sidebar-search-input", t("searchPlaceholder"));
+  setText("tab-chats", t("tabChats"));
+  setText("tab-channels", t("tabChannels"));
+  setText("tab-calls", t("tabCalls"));
+  setText("sidebar-new-group-btn", `👥 ${t("newGroup")}`);
+  setText("sidebar-new-channel-btn", `📢 ${t("newChannel")}`);
 
-  $("empty-title").textContent = t("emptyStateTitle");
-  $("empty-subtitle").textContent = t("emptyStateSubtitle");
-  $("empty-e2ee").textContent = `🔒 ${t("encryptedFooter")}`;
-  $("message-input").placeholder = t("typeMessage");
-  $("channel-post-input").placeholder = t("channelPostPlaceholder");
-  $("channel-post-send").textContent = t("publishPost");
-  $("cancel-record-btn").textContent = t("cancel");
-  $("offline-banner").textContent = t("offlineNotice");
+  setText("empty-title", t("emptyStateTitle"));
+  setText("empty-subtitle", t("emptyStateSubtitle"));
+  setText("empty-e2ee", `🔒 ${t("encryptedFooter")}`);
+  setPlaceholder("message-input", t("typeMessage"));
+  setPlaceholder("channel-post-input", t("channelPostPlaceholder"));
+  setText("channel-post-send", t("publishPost"));
+  setText("cancel-record-btn", t("cancel"));
+  setText("offline-banner", t("offlineNotice"));
 }
 
 function stopQrPairing() {
@@ -258,24 +274,25 @@ async function startQrPairing() {
 
 function setAuthMode(mode) {
   state.authMode = mode;
-  $("auth-tab-login").classList.toggle("active", mode === "login");
-  $("auth-tab-register").classList.toggle("active", mode === "register");
-  $("auth-tab-qr").classList.toggle("active", mode === "qr");
+  $("auth-tab-login")?.classList.toggle("active", mode === "login");
+  $("auth-tab-register")?.classList.toggle("active", mode === "register");
+  $("auth-tab-qr")?.classList.toggle("active", mode === "qr");
 
   const isQr = mode === "qr";
-  $("auth-form").classList.toggle("hidden", isQr);
-  $("auth-reset-btn").classList.toggle("hidden", isQr);
-  $("auth-qr-panel").classList.toggle("hidden", !isQr);
-  $("auth-name-field").classList.toggle("hidden", mode !== "register");
-  $("auth-phone-field").classList.toggle("hidden", mode !== "register");
-  $("auth-name-input").required = mode === "register";
+  $("auth-form")?.classList.toggle("hidden", isQr);
+  $("auth-reset-btn")?.classList.toggle("hidden", isQr);
+  $("auth-qr-panel")?.classList.toggle("hidden", !isQr);
+  $("auth-name-field")?.classList.toggle("hidden", mode !== "register");
+  $("auth-phone-field")?.classList.toggle("hidden", mode !== "register");
+  const nameInput = $("auth-name-input");
+  if (nameInput) nameInput.required = mode === "register";
   if (!isQr) {
     stopQrPairing();
-    $("auth-submit-btn").textContent = mode === "login" ? t("signIn") : t("createAccount");
+    setText("auth-submit-btn", mode === "login" ? t("signIn") : t("createAccount"));
   } else {
     startQrPairing();
   }
-  $("auth-error").classList.add("hidden");
+  $("auth-error")?.classList.add("hidden");
 }
 
 function showAuthError(msg) {
@@ -1151,19 +1168,19 @@ function renderAll() {
 /* ==================== BOOT & EVENT LISTENERS ==================== */
 
 function bindEvents() {
-  $("auth-lang-btn").addEventListener("click", () => setLanguage(state.lang === "ar" ? "en" : "ar"));
-  $("auth-theme-btn").addEventListener("click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
-  $("auth-tab-login").addEventListener("click", () => setAuthMode("login"));
-  $("auth-tab-register").addEventListener("click", () => setAuthMode("register"));
-  $("auth-tab-qr").addEventListener("click", () => setAuthMode("qr"));
-  $("qr-refresh-btn").addEventListener("click", () => startQrPairing());
-  $("qr-copy-btn").addEventListener("click", async () => {
+  onEl("auth-lang-btn", "click", () => setLanguage(state.lang === "ar" ? "en" : "ar"));
+  onEl("auth-theme-btn", "click", () => setTheme(state.theme === "dark" ? "light" : "dark"));
+  onEl("auth-tab-login", "click", () => setAuthMode("login"));
+  onEl("auth-tab-register", "click", () => setAuthMode("register"));
+  onEl("auth-tab-qr", "click", () => setAuthMode("qr"));
+  onEl("qr-refresh-btn", "click", () => startQrPairing());
+  onEl("qr-copy-btn", "click", async () => {
     if (!state.qrPairingCode) return;
     await navigator.clipboard?.writeText(state.qrPairingCode).catch(() => {});
     showToast(t("copied"));
   });
-  $("qr-continue-google-btn").addEventListener("click", async () => {
-    $("auth-error").classList.add("hidden");
+  onEl("qr-continue-google-btn", "click", async () => {
+    $("auth-error")?.classList.add("hidden");
     try {
       const hint = state.qrApproved?.ownerEmail || "";
       const tokenToConsume = state.qrApproved?.sessionToken || state.qrSessionToken;
@@ -1375,7 +1392,10 @@ function bindEvents() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker
+      .register("./sw.js", { updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 }
 

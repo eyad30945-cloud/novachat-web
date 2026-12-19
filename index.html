@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <div id="offline-banner" class="offline-banner hidden"></div>
@@ -33,12 +33,34 @@
 
       <p id="auth-subtitle" class="auth-subtitle"></p>
 
-      <div class="auth-tabs">
+      <div class="auth-tabs auth-tabs-3">
         <button id="auth-tab-login" class="auth-tab active" type="button"></button>
         <button id="auth-tab-register" class="auth-tab" type="button"></button>
+        <button id="auth-tab-qr" class="auth-tab" type="button"></button>
       </div>
 
       <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+      <div id="auth-qr-panel" class="qr-panel hidden">
+        <div id="qr-title" class="qr-title"></div>
+        <div id="qr-hint" class="qr-hint"></div>
+        <div class="qr-canvas-wrap">
+          <canvas id="auth-qr-canvas" width="220" height="220" aria-label="NovaChat Device Pairing QR Code"></canvas>
+        </div>
+        <div class="qr-code-row">
+          <span id="qr-code-label"></span>
+          <strong id="qr-pairing-code" dir="ltr"></strong>
+          <button id="qr-copy-btn" class="btn btn-secondary" type="button" style="min-height:32px;padding:0 10px;font-size:12px;"></button>
+          <button id="qr-refresh-btn" class="btn btn-secondary" type="button" style="min-height:32px;padding:0 10px;font-size:12px;"></button>
+        </div>
+        <div id="qr-status" class="qr-status"></div>
+        <div id="qr-approved-box" class="qr-approved-box hidden">
+          <div id="qr-approved-text" style="font-weight:700;margin-bottom:6px;"></div>
+          <div id="qr-finish-hint" style="font-size:12px;margin-bottom:8px;"></div>
+          <button id="qr-continue-google-btn" class="btn btn-primary btn-full" type="button"></button>
+        </div>
+        <div id="qr-security-note" class="qr-security-note"></div>
+      </div>
 
       <form id="auth-form" autocomplete="on">
         <div id="auth-name-field" class="field hidden">
@@ -218,6 +240,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>
