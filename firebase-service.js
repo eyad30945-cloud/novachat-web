@@ -14,6 +14,8 @@ import {
   sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
@@ -123,9 +125,31 @@ export async function loginWithGoogle(loginHint = "") {
     params.login_hint = String(loginHint).trim();
   }
   provider.setCustomParameters(params);
-  const cred = await signInWithPopup(auth, provider);
-  await ensureUserProfile(cred.user);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    await ensureUserProfile(cred.user);
+    return cred.user;
+  } catch (err) {
+    const code = err?.code || "";
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function checkGoogleRedirectResult() {
+  try {
+    const cred = await getRedirectResult(auth);
+    if (cred?.user) {
+      await ensureUserProfile(cred.user);
+      return cred.user;
+    }
+  } catch (err) {
+    throw err;
+  }
+  return null;
 }
 
 /**

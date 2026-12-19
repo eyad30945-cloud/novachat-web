@@ -1,4 +1,4 @@
-const CACHE_NAME = "novachat-web-v3";
+const CACHE_NAME = "novachat-web-v4";
 const STATIC_ASSETS = [
   "./",
   "./index.html",

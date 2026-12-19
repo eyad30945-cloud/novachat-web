@@ -15,6 +15,7 @@ import {
   loginWithEmail,
   registerWithEmail,
   loginWithGoogle,
+  checkGoogleRedirectResult,
   observePairingSession,
   consumePairingSession,
   requestPasswordReset,
@@ -296,15 +297,37 @@ function setAuthMode(mode) {
 }
 
 function showAuthError(msg) {
+  const clean = String(msg || t("errorGeneric"));
   const box = $("auth-error");
-  box.textContent = msg;
-  box.classList.remove("hidden");
+  if (box) {
+    box.textContent = clean;
+    box.classList.remove("hidden");
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const qrErr = $("qr-inline-error");
+  if (qrErr && state.authMode === "qr") {
+    qrErr.textContent = clean;
+    qrErr.classList.remove("hidden");
+  }
+  showToast(clean, 5500);
+}
+
+function clearAuthErrors() {
+  $("auth-error")?.classList.add("hidden");
+  $("qr-inline-error")?.classList.add("hidden");
 }
 
 function mapAuthError(err) {
   const code = err?.code || "";
-  if (code === "auth/unauthorized-domain") return t("googleDomainHint");
-  if (code === "auth/popup-closed-by-user") return state.lang === "ar" ? "تم إغلاق نافذة Google." : "Google popup was closed.";
+  if (code === "auth/unauthorized-domain") {
+    return `${t("googleDomainHint")} (${location.hostname})`;
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return state.lang === "ar" ? "تم إغلاق نافذة تسجيل الدخول بـ Google." : "Google popup was closed.";
+  }
+  if (code === "auth/popup-blocked") {
+    return state.lang === "ar" ? "المتصفح حجب النافذة المنبثقة — جارٍ التحويل..." : "Popup blocked by browser — redirecting...";
+  }
   if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
     return state.lang === "ar" ? "البريد الإلكتروني أو كلمة المرور غير صحيحة." : "Invalid email or password.";
   }
@@ -314,7 +337,7 @@ function mapAuthError(err) {
   if (code === "auth/weak-password") {
     return state.lang === "ar" ? "كلمة المرور يجب أن تكون 6 أحرف على الأقل." : "Password must be at least 6 characters.";
   }
-  return err?.message || t("errorGeneric");
+  return code ? `${code}: ${err?.message || t("errorGeneric")}` : (err?.message || t("errorGeneric"));
 }
 
 function clearSubscriptions() {
@@ -1179,16 +1202,30 @@ function bindEvents() {
     await navigator.clipboard?.writeText(state.qrPairingCode).catch(() => {});
     showToast(t("copied"));
   });
-  onEl("qr-continue-google-btn", "click", async () => {
-    $("auth-error")?.classList.add("hidden");
+  const handleGoogleSignIn = async (btnEl, hint = "", tokenToConsume = "") => {
+    clearAuthErrors();
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.dataset.origText = btnEl.textContent || "";
+      btnEl.textContent = t("loading");
+    }
     try {
-      const hint = state.qrApproved?.ownerEmail || "";
-      const tokenToConsume = state.qrApproved?.sessionToken || state.qrSessionToken;
-      await loginWithGoogle(hint);
-      if (tokenToConsume) consumePairingSession(tokenToConsume);
+      const user = await loginWithGoogle(hint);
+      if (user && tokenToConsume) consumePairingSession(tokenToConsume);
     } catch (err) {
       showAuthError(mapAuthError(err));
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        if (btnEl.dataset.origText) btnEl.textContent = btnEl.dataset.origText;
+      }
     }
+  };
+
+  onEl("qr-continue-google-btn", "click", () => {
+    const hint = state.qrApproved?.ownerEmail || "";
+    const tokenToConsume = state.qrApproved?.sessionToken || state.qrSessionToken;
+    handleGoogleSignIn($("qr-continue-google-btn"), hint, tokenToConsume);
   });
 
   $("auth-form").addEventListener("submit", async (e) => {
@@ -1197,7 +1234,7 @@ function bindEvents() {
     const password = $("auth-password-input").value;
     const submitBtn = $("auth-submit-btn");
     submitBtn.disabled = true;
-    $("auth-error").classList.add("hidden");
+    clearAuthErrors();
     try {
       if (state.authMode === "login") {
         await loginWithEmail(email, password);
@@ -1228,13 +1265,8 @@ function bindEvents() {
     }
   });
 
-  $("auth-google-btn").addEventListener("click", async () => {
-    $("auth-error").classList.add("hidden");
-    try {
-      await loginWithGoogle();
-    } catch (err) {
-      showAuthError(mapAuthError(err));
-    }
+  onEl("auth-google-btn", "click", () => {
+    handleGoogleSignIn($("auth-google-btn"));
   });
 
   $("open-settings-btn").addEventListener("click", () => openSettingsModal(getModalCtx()));
@@ -1403,6 +1435,7 @@ setLanguage(state.lang);
 setTheme(state.theme);
 bindEvents();
 registerServiceWorker();
+checkGoogleRedirectResult().catch((err) => showAuthError(mapAuthError(err)));
 
 subscribeAuth(async (user) => {
   state.user = user;
