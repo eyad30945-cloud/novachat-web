@@ -183,6 +183,8 @@ const state = {
   searchOpen: false,
   searchQuery: "",
   conversations: [],
+  conversationsLoading: false,
+  conversationsError: "",
   moments: [],
   requests: [],
   publicChannels: [],
@@ -758,6 +760,9 @@ async function runScheduledAutoSender() {
 
 function bindUserStreams(uid) {
   clearSubscriptions();
+  state.conversationsLoading = true;
+  state.conversationsError = "";
+  renderSidebarList();
 
   scheduledInitTimerId = setTimeout(() => runScheduledAutoSender(), 4000);
   scheduledTimerId = setInterval(() => runScheduledAutoSender(), 30000);
@@ -766,6 +771,8 @@ function bindUserStreams(uid) {
     subscribeConversations(
       uid,
       (list) => {
+        state.conversationsLoading = false;
+        state.conversationsError = "";
         state.conversations = list;
         handleIncomingConversationAlerts(list, uid);
         if (state.activeTab === "chats") renderTabsAndFolders();
@@ -777,7 +784,13 @@ function bindUserStreams(uid) {
           renderSavedWorkspaceBar(activeConv);
         }
       },
-      () => showToast(t("errorGeneric"))
+      (err) => {
+        state.conversationsLoading = false;
+        state.conversationsError = err?.code || err?.message || "sync_error";
+        console.warn("NovaChat conversations sync error:", err);
+        renderSidebarList();
+        showToast(`${t("errorGeneric")} (${state.conversationsError})`, 4000);
+      }
     )
   );
 
@@ -1339,6 +1352,35 @@ function renderSidebarList() {
 
     if (!items.length) {
       const isEn = state.lang === "en";
+      if (state.conversationsLoading) {
+        listEl.appendChild(
+          el("div", { class: "sidebar-empty" },
+            el("div", { style: { fontWeight: "700", marginBottom: "6px" }, text: isEn ? "Loading your chats..." : "جاري تحميل محادثاتك..." }),
+            el("div", { style: { fontSize: "12px" }, text: isEn ? "Syncing securely with Firebase." : "تتم المزامنة بأمان مع السحابة." })
+          )
+        );
+        return;
+      }
+      if (state.conversationsError) {
+        listEl.appendChild(
+          el("div", { class: "sidebar-empty" },
+            el("div", { style: { fontWeight: "700", marginBottom: "6px", color: "var(--danger)" }, text: isEn ? "Could not load chats" : "تعذر تحميل المحادثات" }),
+            el("div", { dir: "ltr", style: { fontSize: "11.5px", marginBottom: "10px", opacity: "0.85" }, text: String(state.conversationsError) }),
+            el("button", {
+              type: "button",
+              class: "btn btn-primary btn-xs",
+              text: isEn ? "Retry" : "إعادة المحاولة",
+              onclick: () => {
+                if (state.user?.uid) bindUserStreams(state.user.uid);
+              }
+            })
+          )
+        );
+        return;
+      }
+      const acctLine = [state.myProfile?.email || state.user?.email || "", state.myInviteCode || ""]
+        .filter(Boolean)
+        .join(" • ");
       listEl.appendChild(
         el("div", { class: "sidebar-empty" },
           el("div", {
@@ -1351,7 +1393,30 @@ function renderSidebarList() {
             text: state.activeTab === "groups"
               ? (isEn ? "Create a group or browse Communities above." : "أنشئ مجموعة جديدة أو استكشف المجتمعات بالأعلى.")
               : t("noChatsHint")
-          })
+          }),
+          acctLine
+            ? el("div", {
+                dir: "ltr",
+                style: { marginTop: "10px", fontSize: "11.5px", color: "var(--text-secondary)" },
+                text: acctLine
+              })
+            : null,
+          state.activeTab === "chats" && state.myProfile
+            ? el("button", {
+                type: "button",
+                class: "btn btn-secondary btn-xs",
+                style: { marginTop: "10px" },
+                text: isEn ? "Open My Notes" : "فتح ملاحظاتي المحفوظة",
+                onclick: async () => {
+                  try {
+                    const notes = await ensureSelfNotesConversation(state.myProfile);
+                    if (notes?.id) openConversation(notes.id);
+                  } catch (err) {
+                    showToast(`${t("errorGeneric")} (${err?.code || "err"})`, 4000);
+                  }
+                }
+              })
+            : null
         )
       );
       return;
@@ -1940,7 +2005,9 @@ function openConversation(convId) {
   renderSavedWorkspaceBar(conv);
   renderSidebarList();
   renderLockedVaultBar();
-  markConversationRead(convId, state.myProfile.userId);
+  if (state.myProfile?.userId || state.user?.uid) {
+    markConversationRead(convId, state.myProfile?.userId || state.user?.uid);
+  }
   syncComposerActionButtons();
 
   topicsUnsub?.();
@@ -1962,9 +2029,11 @@ function openConversation(convId) {
       renderDisappearingAndPinnedBanners(currentConv);
       renderSavedWorkspaceBar(currentConv);
       renderMessages();
-      markConversationRead(convId, state.myProfile.userId);
+      if (state.myProfile?.userId || state.user?.uid) {
+        markConversationRead(convId, state.myProfile?.userId || state.user?.uid);
+      }
     },
-    () => showToast(t("errorGeneric"))
+    (err) => showToast(`${t("errorGeneric")} (${err?.code || "msg"})`, 4000)
   );
 }
 
@@ -3225,12 +3294,16 @@ function bindEvents() {
   onEl("open-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
   onEl("quick-ai-pill", "click", () => openNovaAiModal(getModalCtx()));
   onEl("quick-notes-pill", "click", async () => {
-    if (!state.myProfile) return;
+    const profile = state.myProfile || (state.user ? {
+      userId: state.user.uid,
+      displayName: state.user.displayName || state.user.email?.split("@")[0] || "NovaChat User"
+    } : null);
+    if (!profile) return;
     try {
-      const notes = await ensureSelfNotesConversation(state.myProfile);
+      const notes = await ensureSelfNotesConversation(profile);
       if (notes?.id) openConversation(notes.id);
-    } catch {
-      showToast(t("errorGeneric"));
+    } catch (err) {
+      showToast(`${t("errorGeneric")} (${err?.code || "notes"})`, 4000);
     }
   });
   onEl("empty-ai-btn", "click", () => openNovaAiModal(getModalCtx()));
@@ -3557,16 +3630,44 @@ subscribeAuth(async (user) => {
     consumePairingSession(state.qrApproved.sessionToken);
     state.qrApproved = null;
   }
+
+  // Instant optimistic profile so UI & chats render immediately (never blank while Firestore responds)
+  state.myProfile = {
+    userId: user.uid,
+    displayName: user.displayName || (user.email ? user.email.split("@")[0] : "NovaChat User"),
+    email: user.email || "",
+    status: "Hey there! I am using NovaChat.",
+    avatarColor: pickAvatarColor(user.uid),
+    profilePhotoBase64: "",
+    phoneNumber: "",
+    privacySettings: {}
+  };
+  state.myInviteCode = "";
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
 
-  try {
-    state.myProfile = await ensureUserProfile(user);
-    state.myInviteCode = await computeInviteCode(user.uid);
-    renderAll();
-    ensureSelfNotesConversation(state.myProfile).catch(() => {});
-    bindUserStreams(user.uid);
-  } catch {
-    showToast(t("errorGeneric"));
-  }
+  renderAll();
+  bindUserStreams(user.uid);
+
+  computeInviteCode(user.uid)
+    .then((code) => {
+      state.myInviteCode = code;
+      renderProfileHeader();
+      if (!state.conversations.length) renderSidebarList();
+    })
+    .catch(() => {});
+
+  ensureUserProfile(user)
+    .then((fresh) => {
+      if (!state.user || state.user.uid !== user.uid) return;
+      state.myProfile = fresh;
+      renderProfileHeader();
+      return ensureSelfNotesConversation(fresh).catch((err) => {
+        console.warn("ensureSelfNotesConversation failed:", err);
+      });
+    })
+    .catch((err) => {
+      console.warn("ensureUserProfile failed:", err);
+      if (err?.code) showToast(`${t("errorGeneric")} (${err.code})`, 4000);
+    });
 });

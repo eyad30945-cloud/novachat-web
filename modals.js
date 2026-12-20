@@ -786,11 +786,20 @@ export function openNovaAiModal(ctx) {
   const { t } = ctx;
   const hasProxy = Boolean((APP_CONFIG.aiProxyBaseUrl || "").trim());
   if (!hasProxy) {
+    const isEn = ctx.lang === "en";
     openModal({
       title: t("novaAiTitle"),
       bodyNodes: [
-        el("div", { class: "info-box", text: t("novaAiNotConfigured") }),
-        el("div", { class: "info-box", dir: "ltr", style: { fontFamily: "monospace", fontSize: "12px" }, text: 'aiProxyBaseUrl: "https://your-cloud-ai-proxy.run.app"' })
+        el("div", {
+          class: "info-box",
+          text: isEn
+            ? "Nova AI is available right now inside the NovaChat Android app. To turn it on inside the standalone website, the AI proxy server needs to be connected (API keys are never placed in public web files for security)."
+            : "مساعد Nova AI يعمل حالياً مباشرة داخل تطبيق أندرويد. لتشغيله داخل الموقع المستقل يحتاج إلى ربط خادم الذكاء الاصطناعي الخاص بك (لأننا لا نضع أي مفاتيح سرية داخل ملفات الموقع لحماية حسابك)."
+        }),
+        el("details", { class: "info-box", style: { fontSize: "12px" } },
+          el("summary", { style: { cursor: "pointer", fontWeight: "700" }, text: isEn ? "Technical setup" : "إعداد تقني (للمطور)" }),
+          el("div", { dir: "ltr", style: { fontFamily: "monospace", marginTop: "6px" }, text: 'firebase-config.js -> aiProxyBaseUrl: "https://your-cloud-ai-proxy.run.app"' })
+        )
       ],
       footerNodes: [
         el("button", { class: "btn btn-primary", type: "button", text: t("close"), onclick: closeModal })
