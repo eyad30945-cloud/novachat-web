@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=9" />
+  <link rel="stylesheet" href="./styles.css?v=15" />
 </head>
 <body>
   <div id="offline-banner" class="offline-banner hidden"></div>
@@ -192,6 +192,9 @@
       <!-- Action cards row (shown on Groups tab & Channels tab) -->
       <div id="tab-action-row" class="tab-action-row hidden"></div>
 
+      <!-- Channel Category Filter Bar (shown on Channels tab) -->
+      <div id="channel-category-bar" class="folder-chips hidden"></div>
+
       <!-- Scrollable Chats/Groups/Calls/Channels body matching Android LazyColumn -->
       <div class="sidebar-scroll-body">
         <!-- Moments strip (shown on Chats tab) -->
@@ -306,6 +309,9 @@
           </div>
         </header>
 
+        <!-- Multi-message Selection Action Bar (shown when messages are selected) -->
+        <div id="selection-action-bar" class="selection-action-bar hidden" role="toolbar" aria-label="Selected message actions"></div>
+
         <!-- Compact Live AI Balance Bar inside Chat View matching ChatDetailScreen.kt:867 -->
         <div id="chat-ai-balance-slot" class="hidden"></div>
 
@@ -314,6 +320,9 @@
 
         <!-- Pinned Message Banner matching ChatDetailScreen.kt -->
         <div id="pinned-message-banner" class="pinned-message-banner hidden"></div>
+
+        <!-- Group Topics Filter Strip (shown inside group chats when topics exist) -->
+        <div id="group-topics-bar" class="group-topics-bar hidden"></div>
 
         <!-- Saved Messages Workspace Bar (shown ONLY inside Self Notes chat!) -->
         <div id="saved-workspace-bar" class="saved-workspace-bar hidden"></div>
@@ -393,12 +402,26 @@
               <div id="channel-subtitle" class="chat-header-subtitle"></div>
             </div>
           </div>
-          <button id="channel-sub-btn" class="btn btn-primary btn-xs" type="button"></button>
+          <div class="header-actions">
+            <button id="channel-mute-btn" class="icon-btn" type="button" title="Mute" aria-label="Mute">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+              </svg>
+            </button>
+            <button id="channel-sub-btn" class="btn btn-primary btn-xs" type="button"></button>
+          </div>
         </header>
+
+        <div id="channel-pinned-banner" class="pinned-message-banner hidden"></div>
 
         <div id="channel-posts-container" class="messages-container"></div>
 
         <form id="channel-composer" class="composer hidden">
+          <button id="channel-poll-btn" class="icon-btn composer-inline-btn" type="button" title="Poll" aria-label="Poll">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+          </button>
           <input id="channel-post-input" type="text" autocomplete="off" />
           <button id="channel-post-send" class="btn btn-primary" type="submit" style="min-height:42px;border-radius:99px;"></button>
         </form>
@@ -424,6 +447,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=15"></script>
 </body>
 </html>

@@ -312,10 +312,32 @@ export async function saveUserProfileUpdates(uid, updates) {
     phoneNumber: updates.phoneNumber.trim(),
     updatedAt: serverTimestamp()
   };
+  if (typeof updates.profilePhotoBase64 === "string") {
+    payload.profilePhotoBase64 = updates.profilePhotoBase64;
+  }
   await setDoc(userRef, payload, { merge: true });
   const fresh = await getUserProfile(uid);
   if (fresh) {
     await syncContactLookups(uid, fresh);
+  }
+  return fresh;
+}
+
+export async function savePrivacySettings(uid, privacySettings) {
+  const userRef = doc(db, "users", uid);
+  await setDoc(userRef, {
+    userId: uid,
+    privacySettings: {
+      readReceipts: Boolean(privacySettings.readReceipts !== false),
+      showOnlineStatus: Boolean(privacySettings.showOnlineStatus !== false),
+      showLastSeen: Boolean(privacySettings.showLastSeen !== false),
+      allowEmailPhoneDiscovery: Boolean(privacySettings.allowEmailPhoneDiscovery !== false)
+    },
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+  const fresh = await getUserProfile(uid);
+  if (fresh) {
+    await syncContactLookups(uid, fresh).catch(() => {});
   }
   return fresh;
 }
@@ -698,7 +720,8 @@ export async function sendEncryptedMessage({
   fileName = null,
   fileSize = null,
   caption = null,
-  replyTo = null
+  replyTo = null,
+  topicId = ""
 }) {
   const convId = conversation.id;
   const msgId = createRandomId("msg", 10);
@@ -728,6 +751,7 @@ export async function sendEncryptedMessage({
     isImportant: false,
     isDeletedForEveryone: false,
     deletedByIds: [],
+    topicId: String(topicId || ""),
     participantIds: conversation.participantIds || [myProfile.userId],
     createdAt: serverTimestamp()
   };
@@ -739,6 +763,14 @@ export async function sendEncryptedMessage({
   }
 
   await setDoc(doc(db, "conversations", convId, "messages", msgId), msgDoc);
+
+  if (topicId) {
+    const previewShort = String(plainContent || messageType || "").slice(0, 100);
+    updateDoc(doc(db, "conversations", convId, "topics", topicId), {
+      lastMessageText: previewShort,
+      lastMessageTimestampMillis: Date.now()
+    }).catch(() => {});
+  }
 
   const previewMap = {
     text: plainContent,
@@ -948,7 +980,7 @@ export function subscribeMyChannels(uid, onData) {
   );
 }
 
-export async function createChannel(myProfile, { title, handle, description, isPublic }) {
+export async function createChannel(myProfile, { title, handle, description, isPublic, category = "general" }) {
   const channelId = createRandomId("ch", 10);
   const cleanHandle = String(handle || title)
     .toLowerCase()
@@ -972,7 +1004,7 @@ export async function createChannel(myProfile, { title, handle, description, isP
     lastPostText: "",
     lastPostTimestampMillis: Date.now(),
     createdAtMillis: Date.now(),
-    category: "general",
+    category: String(category || "general"),
     inviteCode: "",
     pinnedPostId: "",
     pinnedPostPreview: "",
@@ -1074,6 +1106,77 @@ export async function reactToChannelPost(channelId, post, uid, emoji) {
   else next[uid] = emoji;
   await updateDoc(doc(db, "channels", channelId, "posts", post.id), {
     reactions: next
+  });
+}
+
+export async function publishChannelPoll(channel, myProfile, { question, options, isAnonymous = true }) {
+  const postId = createRandomId("post", 10);
+  const now = Date.now();
+  const cleanQ = String(question || "").trim().slice(0, 240);
+  const cleanOpts = (options || []).map((o) => String(o || "").trim().slice(0, 120)).filter(Boolean).slice(0, 6);
+  if (!cleanQ || cleanOpts.length < 2) throw new Error("INVALID_POLL");
+  await setDoc(doc(db, "channels", channel.id, "posts", postId), {
+    id: postId,
+    channelId: channel.id,
+    authorId: myProfile.userId,
+    authorName: String(myProfile.displayName || "Admin").slice(0, 120),
+    text: "",
+    imageBase64: "",
+    mediaItems: [],
+    videoBase64: "",
+    videoDurationSec: 0,
+    mediaType: "text",
+    postType: "poll",
+    fileName: "",
+    fileMimeType: "",
+    fileSizeBytes: 0,
+    fileDataBase64: "",
+    mediaUrl: "",
+    pollQuestion: cleanQ,
+    pollOptions: cleanOpts,
+    pollVotes: {},
+    isAnonymousPoll: Boolean(isAnonymous),
+    isSilent: false,
+    isPinned: false,
+    isEdited: false,
+    editedAtMillis: 0,
+    showAuthorSignature: Boolean(channel.signAdminPosts !== false),
+    reactions: {},
+    viewedByIds: [myProfile.userId],
+    viewCount: 1,
+    forwardCount: 0,
+    commentCount: 0,
+    createdAtMillis: now
+  });
+  await updateDoc(doc(db, "channels", channel.id), {
+    lastPostText: `📊 ${cleanQ}`.slice(0, 380),
+    lastPostTimestampMillis: now
+  }).catch(() => {});
+}
+
+export async function voteChannelPoll(channelId, post, uid, optionIndex) {
+  await updateDoc(doc(db, "channels", channelId, "posts", post.id), {
+    [`pollVotes.${uid}`]: String(optionIndex)
+  });
+}
+
+export async function toggleChannelMute(channel, uid, mute) {
+  const current = Array.isArray(channel.mutedByIds) ? channel.mutedByIds : [];
+  const next = mute
+    ? Array.from(new Set([...current, uid]))
+    : current.filter((id) => id !== uid);
+  await updateDoc(doc(db, "channels", channel.id), {
+    mutedByIds: next
+  });
+}
+
+export async function toggleChannelPinPost(channel, post, pin) {
+  await updateDoc(doc(db, "channels", channel.id, "posts", post.id), {
+    isPinned: Boolean(pin)
+  });
+  await updateDoc(doc(db, "channels", channel.id), {
+    pinnedPostId: pin ? post.id : "",
+    pinnedPostPreview: pin ? String(post.text || post.pollQuestion || "Post").slice(0, 140) : ""
   });
 }
 
@@ -1310,6 +1413,269 @@ export function subscribeAiUsage(uid, onData) {
   };
 }
 
+/* ==================== BATCH 2: SCHEDULED, REMINDERS, POLLS, EVENTS, TOPICS ==================== */
+
+export function subscribeScheduledMessages(convId, onData, onError) {
+  const q = query(collection(db, "conversations", convId, "scheduled_messages"), orderBy("scheduledDeliveryTime", "asc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createScheduledMessage({ convId, myProfile, plainContent, scheduledDeliveryTime }) {
+  const id = createRandomId("sched", 10);
+  const docData = {
+    id,
+    conversationId: convId,
+    senderId: myProfile.userId,
+    senderName: myProfile.displayName || "NovaChat User",
+    plainContent: String(plainContent || "").trim(),
+    messageType: "text",
+    scheduledDeliveryTime: Number(scheduledDeliveryTime) || Date.now() + 3600 * 1000,
+    isDelivered: false,
+    createdAt: serverTimestamp()
+  };
+  await setDoc(doc(db, "conversations", convId, "scheduled_messages", id), docData);
+  return docData;
+}
+
+export async function markScheduledDelivered(convId, schedId) {
+  await updateDoc(doc(db, "conversations", convId, "scheduled_messages", schedId), { isDelivered: true });
+}
+
+export async function deleteScheduledMessage(convId, schedId) {
+  await deleteDoc(doc(db, "conversations", convId, "scheduled_messages", schedId));
+}
+
+export async function fetchPendingScheduledMessages(convId, senderId) {
+  const q = query(
+    collection(db, "conversations", convId, "scheduled_messages"),
+    where("isDelivered", "==", false)
+  );
+  const snap = await getDocs(q);
+  const now = Date.now();
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((item) =>
+      String(item.senderId || "") === String(senderId || "") &&
+      String(item.plainContent || "").trim().length > 0 &&
+      Number(item.scheduledDeliveryTime) > 0 &&
+      Number(item.scheduledDeliveryTime) <= now
+    )
+    .sort((a, b) => Number(a.scheduledDeliveryTime) - Number(b.scheduledDeliveryTime));
+}
+
+export function subscribeReminders(uid, onData, onError) {
+  const q = query(collection(db, "reminders"), where("userId", "==", uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (Number(a.scheduledTimeMillis) || 0) - (Number(b.scheduledTimeMillis) || 0));
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createReminder({ myProfile, conversationId = "", conversationTitle = "", messageId = "", title, details = "", scheduledTimeMillis }) {
+  const id = createRandomId("rem", 10);
+  const docData = {
+    id,
+    userId: myProfile.userId,
+    conversationId: String(conversationId || ""),
+    conversationTitle: String(conversationTitle || ""),
+    messageId: String(messageId || ""),
+    title: String(title || "").trim().slice(0, 120),
+    details: String(details || "").trim().slice(0, 400),
+    scheduledTimeMillis: Number(scheduledTimeMillis) || Date.now() + 3600 * 1000,
+    isCompleted: false,
+    createdAt: serverTimestamp()
+  };
+  await setDoc(doc(db, "reminders", id), docData);
+  return docData;
+}
+
+export async function toggleReminderDone(reminderId, nextDone) {
+  await updateDoc(doc(db, "reminders", reminderId), { isCompleted: Boolean(nextDone) });
+}
+
+export async function deleteReminder(reminderId) {
+  await deleteDoc(doc(db, "reminders", reminderId));
+}
+
+export function subscribeGroupPolls(convId, onData, onError) {
+  const q = query(collection(db, "conversations", convId, "polls"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createGroupPoll({
+  convId,
+  myProfile,
+  question,
+  options,
+  allowMultipleAnswers = false,
+  isQuiz = false,
+  correctOptionIndex = -1,
+  quizExplanation = ""
+}) {
+  const id = createRandomId("poll", 10);
+  const cleanOptions = options.map((o) => String(o || "").trim()).filter(Boolean).slice(0, 6);
+  const docData = {
+    id,
+    conversationId: convId,
+    creatorId: myProfile.userId,
+    creatorName: myProfile.displayName || "NovaChat User",
+    question: String(question || "").trim().slice(0, 200),
+    options: cleanOptions,
+    votes: {},
+    allowVoteChange: true,
+    allowMultipleAnswers: Boolean(allowMultipleAnswers) && !isQuiz,
+    isQuiz: Boolean(isQuiz),
+    correctOptionIndex: isQuiz ? Number(correctOptionIndex) : -1,
+    quizExplanation: isQuiz ? String(quizExplanation || "").trim().slice(0, 240) : "",
+    isClosed: false,
+    createdAt: serverTimestamp()
+  };
+  await setDoc(doc(db, "conversations", convId, "polls", id), docData);
+  return docData;
+}
+
+export async function voteGroupPoll(convId, poll, uid, optionIndex) {
+  if (!poll || poll.isClosed) return;
+  const key = String(optionIndex);
+  const nextVotes = {};
+  for (const [k, list] of Object.entries(poll.votes || {})) {
+    nextVotes[k] = Array.isArray(list) ? list.filter((id) => id !== uid) : [];
+  }
+  const alreadyVotedThis = Array.isArray((poll.votes || {})[key]) && poll.votes[key].includes(uid);
+  if (poll.allowMultipleAnswers && !poll.isQuiz) {
+    // Keep other options selected by this user
+    for (const [k, list] of Object.entries(poll.votes || {})) {
+      if (k !== key && Array.isArray(list) && list.includes(uid)) {
+        nextVotes[k] = Array.from(new Set([...(nextVotes[k] || []), uid]));
+      }
+    }
+    nextVotes[key] = alreadyVotedThis ? (nextVotes[key] || []) : Array.from(new Set([...(nextVotes[key] || []), uid]));
+  } else {
+    nextVotes[key] = alreadyVotedThis ? (nextVotes[key] || []) : [uid];
+  }
+  await updateDoc(doc(db, "conversations", convId, "polls", poll.id), { votes: nextVotes });
+}
+
+export async function closeGroupPoll(convId, pollId, nextClosed = true) {
+  await updateDoc(doc(db, "conversations", convId, "polls", pollId), { isClosed: Boolean(nextClosed) });
+}
+
+export function subscribeGroupEvents(convId, onData, onError) {
+  const q = query(collection(db, "conversations", convId, "events"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (Number(a.eventTimeMillis) || 0) - (Number(b.eventTimeMillis) || 0));
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createGroupEvent({ convId, myProfile, title, description = "", eventTimeMillis, locationOrLink = "" }) {
+  const id = createRandomId("evt", 10);
+  const ms = Number(eventTimeMillis) || Date.now() + 3600 * 1000;
+  const d = new Date(ms);
+  const dateString = d.toISOString().slice(0, 10);
+  const timeString = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const docData = {
+    id,
+    conversationId: convId,
+    creatorId: myProfile.userId,
+    creatorName: myProfile.displayName || "NovaChat User",
+    title: String(title || "").trim().slice(0, 120),
+    description: String(description || "").trim().slice(0, 400),
+    dateString,
+    timeString,
+    eventTimeMillis: ms,
+    locationOrLink: String(locationOrLink || "").trim().slice(0, 240),
+    responses: { [myProfile.userId]: "going" },
+    createdAt: serverTimestamp()
+  };
+  await setDoc(doc(db, "conversations", convId, "events", id), docData);
+  return docData;
+}
+
+export async function rsvpGroupEvent(convId, eventId, uid, response) {
+  const allowed = ["going", "maybe", "not_going"];
+  if (!allowed.includes(response)) return;
+  await updateDoc(doc(db, "conversations", convId, "events", eventId), {
+    [`responses.${uid}`]: response
+  });
+}
+
+export async function deleteGroupEvent(convId, eventId) {
+  await deleteDoc(doc(db, "conversations", convId, "events", eventId));
+}
+
+export function subscribeGroupTopics(convId, onData, onError) {
+  const q = query(collection(db, "conversations", convId, "topics"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (Number(b.isPinned) - Number(a.isPinned)) || ((Number(b.lastMessageTimestampMillis) || Number(b.createdAtMillis) || 0) - (Number(a.lastMessageTimestampMillis) || Number(a.createdAtMillis) || 0)));
+      onData(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createGroupTopic({ convId, myProfile, title, iconEmoji = "💬" }) {
+  const cleanTitle = String(title || "").trim().slice(0, 80);
+  if (!cleanTitle) throw new Error("TOPIC_TITLE_REQUIRED");
+  const id = createRandomId("top", 10);
+  const now = Math.floor(Date.now());
+  const docData = {
+    id,
+    conversationId: convId,
+    title: cleanTitle,
+    iconEmoji: String(iconEmoji || "💬").slice(0, 8),
+    creatorId: myProfile.userId,
+    isPinned: false,
+    isClosed: false,
+    lastMessageText: "",
+    lastMessageTimestampMillis: now,
+    createdAtMillis: now
+  };
+  await setDoc(doc(db, "conversations", convId, "topics", id), docData);
+  return docData;
+}
+
+export async function deleteGroupTopic(convId, topicId) {
+  await deleteDoc(doc(db, "conversations", convId, "topics", topicId));
+}
+
 /* ==================== NOVA AI (Optional Proxy) ==================== */
 
 export async function askNovaAiProxy(promptText) {
@@ -1392,6 +1758,45 @@ export function compressImageToBase64(file, maxDim = 1024, quality = 0.72) {
     };
     img.src = url;
   });
+}
+
+/* ==================== CLOUD STICKERS (V12 BATCH 4) ==================== */
+
+export function subscribeCloudStickers(uid, onData) {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, "users", uid, "stickers"),
+    orderBy("createdAtMillis", "desc"),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+    () => onData([])
+  );
+}
+
+export async function uploadCloudSticker(uid, id, label, imageBase64) {
+  if (!uid || !id || !imageBase64 || imageBase64.length > 450000) {
+    throw new Error("STICKER_TOO_LARGE");
+  }
+  const item = {
+    id: String(id),
+    userId: String(uid),
+    label: String(label || "ملصق مخصص").trim().slice(0, 64),
+    imageBase64: String(imageBase64),
+    createdAtMillis: Date.now()
+  };
+  await setDoc(doc(db, "users", uid, "stickers", id), item);
+  return item;
+}
+
+export async function deleteCloudSticker(uid, id) {
+  if (!uid || !id) return;
+  await deleteDoc(doc(db, "users", uid, "stickers", id));
 }
 
 export { bytesToBase64, APP_CONFIG };

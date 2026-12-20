@@ -151,22 +151,42 @@ export function buildEmojiPickerPopover({ isEn = false, onSelect, onClose }) {
 
 export function buildAttachmentSheet({
   isEn = false,
+  isGroup = false,
   onPickDocument,
   onOpenCamera,
   onPickGallery,
   onPickVideo,
   onPickAudio,
   onSendLocation,
+  onOpenSchedule,
+  onOpenPoll,
+  onOpenEvent,
+  onOpenPhotoStudio,
+  onOpenAudioStudio,
+  onOpenStickerMaker,
+  onOpenAnnotator,
+  onOpenVideoNote,
   onClose
 }) {
   const options = [
     { icon: "file", label: isEn ? "Document" : "مستند", color: "#5f66cd", action: onPickDocument },
     { icon: "camera", label: isEn ? "Camera" : "كاميرا", color: "#e91e63", action: onOpenCamera },
     { icon: "image", label: isEn ? "Gallery" : "المعرض", color: "#9c27b0", action: onPickGallery },
-    { icon: "video", label: isEn ? "Video" : "فيديو", color: "#e53935", action: onPickVideo },
+    { icon: "video", label: isEn ? "Video Note" : "فيديو دائري", color: "#e53935", action: onOpenVideoNote || onPickVideo },
     { icon: "headphones", label: isEn ? "Audio" : "ملف صوتي", color: "#f57c00", action: onPickAudio },
-    { icon: "mapPin", label: isEn ? "Location" : "الموقع", color: "#00a884", action: onSendLocation }
+    { icon: "mapPin", label: isEn ? "Location" : "الموقع", color: "#00a884", action: onSendLocation },
+    { icon: "palette", label: isEn ? "Photo Studio" : "استوديو الصور", color: "#8e24aa", action: onOpenPhotoStudio },
+    { icon: "sliders", label: isEn ? "Audio Studio" : "استوديو الصوت", color: "#00897b", action: onOpenAudioStudio },
+    { icon: "sparkles", label: isEn ? "Stickers" : "الملصقات", color: "#f9a825", action: onOpenStickerMaker },
+    { icon: "edit", label: isEn ? "Annotate" : "توقيع وتعليق", color: "#1d4ed8", action: onOpenAnnotator },
+    { icon: "clock", label: isEn ? "Schedule" : "جدولة", color: "#0284c7", action: onOpenSchedule }
   ];
+  if (isGroup) {
+    options.push(
+      { icon: "barChart", label: isEn ? "Poll / Quiz" : "استطلاع", color: "#009688", action: onOpenPoll },
+      { icon: "calendar", label: isEn ? "Event" : "فعالية", color: "#d97706", action: onOpenEvent }
+    );
+  }
 
   const grid = el("div", { class: "attach-sheet-grid" });
   for (const opt of options) {

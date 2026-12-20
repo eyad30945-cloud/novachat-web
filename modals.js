@@ -294,10 +294,19 @@ export function openNewGroupModal(ctx) {
 }
 
 export function openNewChannelModal(ctx) {
-  const { t, myProfile, onOpenChannel } = ctx;
+  const { t, lang, myProfile, onOpenChannel } = ctx;
+  const isEn = lang === "en";
   const titleInput = el("input", { class: "input", type: "text", maxlength: "120" });
   const handleInput = el("input", { class: "input", type: "text", dir: "ltr", placeholder: "tech_news" });
   const descInput = el("textarea", { class: "textarea", maxlength: "500" });
+  const categorySelect = el("select", { class: "select" },
+    el("option", { value: "general", text: isEn ? "General" : "عامة" }),
+    el("option", { value: "news", text: isEn ? "News" : "أخبار" }),
+    el("option", { value: "tech", text: isEn ? "Tech" : "تقنية" }),
+    el("option", { value: "education", text: isEn ? "Education" : "تعليم" }),
+    el("option", { value: "sports", text: isEn ? "Sports" : "رياضة" }),
+    el("option", { value: "entertainment", text: isEn ? "Entertainment" : "ترفيه" })
+  );
   const pubCheckbox = el("input", { type: "checkbox", checked: true });
 
   openModal({
@@ -305,6 +314,7 @@ export function openNewChannelModal(ctx) {
     bodyNodes: [
       el("div", { class: "field" }, el("label", { text: t("channelTitleLabel") }), titleInput),
       el("div", { class: "field" }, el("label", { text: t("channelHandleLabel") }), handleInput),
+      el("div", { class: "field" }, el("label", { text: isEn ? "Category" : "التصنيف" }), categorySelect),
       el("div", { class: "field" }, el("label", { text: t("channelDescLabel") }), descInput),
       el("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "13.5px", cursor: "pointer" } },
         pubCheckbox,
@@ -325,7 +335,8 @@ export function openNewChannelModal(ctx) {
               title,
               handle: handleInput.value.trim(),
               description: descInput.value.trim(),
-              isPublic: pubCheckbox.checked
+              isPublic: pubCheckbox.checked,
+              category: categorySelect.value
             });
             closeModal();
             onOpenChannel(ch);
@@ -463,11 +474,47 @@ export function openMomentViewerModal(ctx, moment) {
     );
   }
 
+  const isEn = ctx.lang === "en";
   const footer = [];
+  const bodyNodes = [card, reactRow];
+
   if (moment.authorId === myProfile.userId) {
+    const viewers = Array.isArray(moment.viewedByIds)
+      ? moment.viewedByIds.filter((id) => id && id !== myProfile.userId)
+      : [];
+    const nameMap = {};
+    for (const c of (ctx.conversations || [])) {
+      for (const [k, v] of Object.entries(c.participantNames || {})) {
+        if (k && v) nameMap[k] = v;
+      }
+    }
+    const viewerBox = el("div", { class: "info-box hidden", style: { marginTop: "10px" } });
+    if (!viewers.length) {
+      viewerBox.textContent = isEn ? "No other viewers yet." : "لا يوجد مشاهدون آخرون بعد.";
+    } else {
+      viewerBox.appendChild(el("div", {
+        style: { fontWeight: "700", fontSize: "12.5px", marginBottom: "6px", color: "var(--accent)" },
+        text: isEn ? `Viewed by (${viewers.length})` : `شاهدها (${viewers.length})`
+      }));
+      for (const vid of viewers) {
+        viewerBox.appendChild(el("div", {
+          style: { fontSize: "13px", padding: "3px 0" },
+          text: `• ${nameMap[vid] || vid.slice(0, 10)}`
+        }));
+      }
+    }
+    bodyNodes.push(viewerBox);
     footer.push(
       el("button", {
-        class: "btn btn-danger",
+        class: "btn btn-secondary btn-xs",
+        type: "button",
+        text: `👁 ${viewers.length}`,
+        onclick: () => viewerBox.classList.toggle("hidden")
+      })
+    );
+    footer.push(
+      el("button", {
+        class: "btn btn-danger btn-xs",
         type: "button",
         text: t("delete"),
         onclick: async () => {
@@ -476,12 +523,28 @@ export function openMomentViewerModal(ctx, moment) {
         }
       })
     );
+  } else if (ctx.onToggleMuteMoment) {
+    const muted = Boolean(ctx.isMomentAuthorMuted?.(moment.authorId));
+    footer.push(
+      el("button", {
+        class: "btn btn-secondary btn-xs",
+        type: "button",
+        text: muted
+          ? (isEn ? "Unmute" : "إلغاء الكتم")
+          : (isEn ? "Mute Moments" : "كتم لحظات المستخدم"),
+        onclick: () => {
+          ctx.onToggleMuteMoment(moment.authorId, !muted);
+          showToast(muted ? (isEn ? "Unmuted." : "تم إلغاء الكتم.") : (isEn ? "Muted." : "تم كتم لحظات هذا المستخدم."));
+          closeModal();
+        }
+      })
+    );
   }
-  footer.push(el("button", { class: "btn btn-secondary", type: "button", text: t("close"), onclick: closeModal }));
+  footer.push(el("button", { class: "btn btn-secondary btn-xs", type: "button", text: t("close"), onclick: closeModal }));
 
   openModal({
     title: moment.authorName || t("momentsTitle"),
-    bodyNodes: [card, reactRow],
+    bodyNodes,
     footerNodes: footer
   });
 }

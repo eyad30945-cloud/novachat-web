@@ -36,6 +36,7 @@ import {
   toggleMessageImportant,
   setDisappearingDuration,
   subscribeAiUsage,
+  subscribeGroupTopics,
   deleteMessageForMe,
   deleteMessageForEveryone,
   uploadEncryptedMediaBlob,
@@ -48,6 +49,10 @@ import {
   toggleChannelSubscription,
   subscribeChannelPosts,
   publishChannelPost,
+  publishChannelPoll,
+  voteChannelPoll,
+  toggleChannelMute,
+  toggleChannelPinPost,
   reactToChannelPost,
   subscribeCallHistory,
   subscribePublicCommunities,
@@ -55,7 +60,9 @@ import {
   tsMillis,
   fileToBytes,
   blobToBase64NoPrefix,
-  compressImageToBase64
+  compressImageToBase64,
+  fetchPendingScheduledMessages,
+  markScheduledDelivered
 } from "./firebase-service.js";
 import {
   el,
@@ -66,6 +73,7 @@ import {
   makeAvatarEl,
   safeImageSrc,
   safeAudioSrc,
+  safeVideoSrc,
   safeFileDataUrl,
   parseStoragePointer,
   formatTime,
@@ -73,6 +81,7 @@ import {
   formatDuration,
   formatBytes,
   showToast,
+  openModal,
   closeModal
 } from "./ui-helpers.js";
 import {
@@ -115,6 +124,29 @@ import {
   exportChatAsTxt,
   isReadablePlainText
 } from "./composer-extras.js";
+import {
+  openScheduledMessagesModal,
+  openSmartRemindersModal,
+  openGroupPollsModal,
+  openGroupEventsModal,
+  openGroupTopicsModal,
+  openForwardMessageModal
+} from "./productivity-modals.js";
+import { openPhotoStudioModal } from "./photo-studio.js";
+import { openAudioStudioModal } from "./audio-studio.js";
+import { openStickerMakerModal } from "./sticker-maker.js";
+import { openImageAnnotatorModal, openVideoNoteRecorderModal } from "./media-extras.js";
+import {
+  openFullSettingsModal,
+  openChannelPollModal,
+  loadFontScale,
+  applyFontScale,
+  loadMutedMomentAuthors,
+  setMomentAuthorMuted,
+  loadComfortPrefs
+} from "./settings-screen.js";
+
+applyFontScale(loadFontScale());
 
 const CUSTOM_FOLDERS_KEY = "novachat_custom_folders";
 
@@ -160,6 +192,7 @@ const state = {
   calls: [],
   activeConvId: null,
   activeChannelId: null,
+  channelCategoryFilter: "all",
   messages: [],
   channelPosts: [],
   replyTo: null,
@@ -178,15 +211,26 @@ const state = {
   chatAiBalanceExpanded: false,
   moreMenuOpen: false,
   emojiOpen: false,
-  attachOpen: false
+  attachOpen: false,
+  groupTopics: [],
+  activeTopicId: "",
+  selectedMsgIds: new Set()
 };
 
 let t = createTranslator(state.lang);
 let unsubs = [];
 let msgUnsub = null;
+let topicsUnsub = null;
 let channelPostsUnsub = null;
 let qrUnsub = null;
 let qrPollTimer = null;
+let scheduledTimerId = null;
+let scheduledInitTimerId = null;
+let scheduledRunning = false;
+const scheduledSentIds = new Set();
+let convsInitialized = false;
+const prevUnreadByConv = new Map();
+let chimeAudioCtx = null;
 const mediaBlobCache = new Map();
 
 const $ = (id) => document.getElementById(id);
@@ -235,6 +279,23 @@ function getModalCtx() {
     },
     onThemeChanged: () => {
       if (state.activeConvId) applyActiveChatTheme(state.activeConvId);
+    },
+    isMomentAuthorMuted: (authorId) => loadMutedMomentAuthors().includes(String(authorId)),
+    onToggleMuteMoment: (authorId, mute) => {
+      setMomentAuthorMuted(authorId, mute);
+      renderMomentsStrip();
+    },
+    onMomentsChanged: () => renderMomentsStrip(),
+    onOpenLinkedDevices: () => openLinkedDevicesModal(getModalCtx()),
+    onOpenVaultPin: () => openVaultPinModal(getModalCtx(), { mode: "setup", onSuccess: () => showToast(state.lang === "en" ? "Vault PIN updated." : "تم تحديث رمز قفل الخزنة.") }),
+    vaultUnlocked: state.vaultUnlocked,
+    onLockVaultNow: () => lockVaultAndHideActive(),
+    onPlayTestSound: () => playIncomingMessageChime(true),
+    onClearMemoryCache: () => {
+      mediaBlobCache.forEach((url) => {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      });
+      mediaBlobCache.clear();
     },
     onRefresh: () => {
       renderTabsAndFolders();
@@ -516,18 +577,197 @@ function clearSubscriptions() {
   unsubs = [];
   msgUnsub?.();
   msgUnsub = null;
+  topicsUnsub?.();
+  topicsUnsub = null;
   channelPostsUnsub?.();
   channelPostsUnsub = null;
+  if (scheduledTimerId) {
+    clearInterval(scheduledTimerId);
+    scheduledTimerId = null;
+  }
+  if (scheduledInitTimerId) {
+    clearTimeout(scheduledInitTimerId);
+    scheduledInitTimerId = null;
+  }
+  scheduledRunning = false;
+  scheduledSentIds.clear();
+  convsInitialized = false;
+  prevUnreadByConv.clear();
+  document.title = "NovaChat Web";
+}
+
+function playIncomingMessageChime(force = false) {
+  if (!force && !loadComfortPrefs().messageSound) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!chimeAudioCtx) chimeAudioCtx = new AudioCtx();
+    if (chimeAudioCtx.state === "suspended") {
+      chimeAudioCtx.resume().catch(() => {});
+    }
+    const now = chimeAudioCtx.currentTime;
+    const notes = [523.25, 659.25];
+    notes.forEach((freq, idx) => {
+      const osc = chimeAudioCtx.createOscillator();
+      const gain = chimeAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.085);
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.075, now + idx * 0.085 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.19);
+      osc.connect(gain);
+      gain.connect(chimeAudioCtx.destination);
+      osc.start(now + idx * 0.085);
+      osc.stop(now + idx * 0.085 + 0.21);
+    });
+  } catch {
+    // ignore autoplay / audio context restrictions
+  }
+}
+
+function updateDocumentUnreadTitle(uid) {
+  const unreadTotal = state.conversations.filter((c) => {
+    const archived = (c.archivedByIds || []).includes(uid);
+    const muted = (c.mutedByIds || []).includes(uid);
+    return !archived && !muted && ((c.unreadCount || {})[uid] || 0) > 0;
+  }).length;
+  document.title = unreadTotal > 0 ? `(${unreadTotal}) NovaChat Web` : "NovaChat Web";
+}
+
+function handleIncomingConversationAlerts(list, uid) {
+  const prefs = loadComfortPrefs();
+  if (!convsInitialized) {
+    prevUnreadByConv.clear();
+    for (const c of list) {
+      prevUnreadByConv.set(c.id, Number((c.unreadCount || {})[uid] || 0));
+    }
+    convsInitialized = true;
+    updateDocumentUnreadTitle(uid);
+    return;
+  }
+
+  let shouldChime = false;
+  for (const conv of list) {
+    const prevCount = prevUnreadByConv.get(conv.id) ?? 0;
+    const nextCount = Number((conv.unreadCount || {})[uid] || 0);
+    prevUnreadByConv.set(conv.id, nextCount);
+
+    if (nextCount <= prevCount) continue;
+    if (String(conv.lastMessageSenderId || "") === String(uid)) continue;
+    if ((conv.mutedByIds || []).includes(uid)) continue;
+    const needsAlert = document.hidden || conv.id !== state.activeConvId;
+    if (!needsAlert) continue;
+
+    shouldChime = true;
+    if (prefs.browserNotifications && "Notification" in window && Notification.permission === "granted") {
+      const isLocked = (conv.lockedByIds || []).includes(uid);
+      const disp = getConversationDisplay(conv);
+      const notifTitle = isLocked
+        ? "NovaChat"
+        : (disp.title || "NovaChat");
+      const rawPreview = String(conv.lastMessageText || "").trim();
+      const notifBody = isLocked
+        ? (state.lang === "en" ? "Protected message" : "رسالة محمية")
+        : (isReadablePlainText(rawPreview) ? rawPreview : (state.lang === "en" ? "New message" : "رسالة جديدة"));
+      try {
+        const n = new Notification(notifTitle, {
+          body: notifBody,
+          icon: "./icon-512.png",
+          tag: conv.id,
+          silent: true
+        });
+        n.onclick = () => {
+          window.focus();
+          if (!isLocked) openConversation(conv.id);
+          n.close();
+        };
+      } catch {
+        // ignore notification errors on restricted browsers
+      }
+    }
+  }
+
+  if (shouldChime) playIncomingMessageChime(false);
+  updateDocumentUnreadTitle(uid);
+}
+
+function lockVaultAndHideActive() {
+  if (!state.vaultUnlocked) return;
+  state.vaultUnlocked = false;
+  const uid = state.myProfile?.userId || "";
+  if (state.activeConvId && uid) {
+    const activeConv = state.conversations.find((c) => c.id === state.activeConvId);
+    if (activeConv && (activeConv.lockedByIds || []).includes(uid)) {
+      closeActivePane();
+    }
+  }
+  renderLockedVaultBar();
+  renderSidebarList();
+}
+
+async function runScheduledAutoSender() {
+  if (scheduledRunning || !state.myProfile || !navigator.onLine) return;
+  if (!loadComfortPrefs().autoSendScheduled) return;
+  const uid = state.myProfile.userId;
+  const convSnapshot = state.conversations.slice();
+  if (!convSnapshot.length) return;
+  scheduledRunning = true;
+  let deliveredCount = 0;
+  try {
+    for (const conv of convSnapshot) {
+      let due = [];
+      try {
+        due = await fetchPendingScheduledMessages(conv.id, uid);
+      } catch {
+        continue;
+      }
+      for (const item of due) {
+        const key = `${conv.id}:${item.id}`;
+        if (scheduledSentIds.has(key)) continue;
+        scheduledSentIds.add(key);
+        try {
+          await sendEncryptedMessage({
+            conversation: conv,
+            myProfile: state.myProfile,
+            plainContent: item.plainContent,
+            messageType: "text"
+          });
+        } catch {
+          scheduledSentIds.delete(key);
+          continue;
+        }
+        try {
+          await markScheduledDelivered(conv.id, item.id);
+        } catch {
+          // keep key in scheduledSentIds to avoid duplicate sending during this session
+        }
+        deliveredCount += 1;
+      }
+    }
+    if (deliveredCount > 0) {
+      showToast(
+        state.lang === "en"
+          ? `Sent ${deliveredCount} scheduled message(s).`
+          : `تم إرسال ${deliveredCount} رسالة مجدولة تلقائياً.`
+      );
+    }
+  } finally {
+    scheduledRunning = false;
+  }
 }
 
 function bindUserStreams(uid) {
   clearSubscriptions();
+
+  scheduledInitTimerId = setTimeout(() => runScheduledAutoSender(), 4000);
+  scheduledTimerId = setInterval(() => runScheduledAutoSender(), 30000);
 
   unsubs.push(
     subscribeConversations(
       uid,
       (list) => {
         state.conversations = list;
+        handleIncomingConversationAlerts(list, uid);
         if (state.activeTab === "chats") renderTabsAndFolders();
         renderLockedVaultBar();
         if (state.activeTab === "chats" || state.activeTab === "groups") renderSidebarList();
@@ -725,6 +965,34 @@ function renderTabsAndFolders() {
   const showQuick = state.activeTab === "chats" && state.activeFolder === "all" && !state.searchQuery.trim();
   $("moments-strip")?.classList.toggle("hidden", state.activeTab !== "chats" || Boolean(state.searchQuery.trim()));
   $("folder-chips")?.classList.toggle("hidden", state.activeTab !== "chats");
+  const chCatBar = $("channel-category-bar");
+  if (chCatBar) {
+    chCatBar.classList.toggle("hidden", state.activeTab !== "channels");
+    if (state.activeTab === "channels") {
+      clear(chCatBar);
+      const cats = [
+        ["all", isEn ? "All" : "الكل"],
+        ["general", isEn ? "General" : "عامة"],
+        ["news", isEn ? "News" : "أخبار"],
+        ["tech", isEn ? "Tech" : "تقنية"],
+        ["education", isEn ? "Education" : "تعليم"],
+        ["sports", isEn ? "Sports" : "رياضة"],
+        ["entertainment", isEn ? "Entertainment" : "ترفيه"]
+      ];
+      for (const [id, lbl] of cats) {
+        chCatBar.appendChild(el("button", {
+          type: "button",
+          class: `chip${state.channelCategoryFilter === id ? " active" : ""}`,
+          text: lbl,
+          onclick: () => {
+            state.channelCategoryFilter = id;
+            renderTabsAndFolders();
+            renderSidebarList();
+          }
+        }));
+      }
+    }
+  }
   $("pinned-quick-bubbles")?.classList.toggle("hidden", !showQuick);
 
   const actionRow = $("tab-action-row");
@@ -977,7 +1245,9 @@ function renderMomentsStrip() {
     }, addRing, el("span", { class: "moment-label", text: t("newMoment") }))
   );
 
-  for (const m of state.moments) {
+  const mutedAuthors = loadMutedMomentAuthors();
+  const visibleMoments = state.moments.filter((m) => m.authorId === state.myProfile?.userId || !mutedAuthors.includes(String(m.authorId)));
+  for (const m of visibleMoments) {
     const viewed = (m.viewedByIds || []).includes(state.myProfile?.userId);
     strip.appendChild(
       el("button", {
@@ -1095,6 +1365,9 @@ function renderSidebarList() {
 
   if (state.activeTab === "channels") {
     let items = getMergedChannels();
+    if (state.channelCategoryFilter && state.channelCategoryFilter !== "all") {
+      items = items.filter((ch) => (ch.category || "general") === state.channelCategoryFilter);
+    }
     if (q) {
       items = items.filter(
         (ch) => String(ch.title || "").toLowerCase().includes(q) || String(ch.handle || "").toLowerCase().includes(q)
@@ -1395,9 +1668,33 @@ function toggleMoreMenu() {
     }, svgIcon(iconName, { size: 18 }), el("span", { text: label })));
   };
 
+  const isGrp = Boolean(conv.isGroup || conv.id.startsWith("group_"));
   addItem("info", isEn ? "Chat Info & Media" : "معلومات المحادثة والوسائط", () => openChatInfoAndGalleryModal(getModalCtx(), conv));
   addItem("search", isEn ? "Search in Chat" : "بحث في المحادثة", () => openInChatSearchModal({ isEn, messages: state.messages, lang: state.lang, onJump: jumpToMessage }));
   addItem("star", isEn ? "Starred & Important" : "الرسائل الهامة والمميزة", () => openStarredMessagesModal({ isEn, messages: state.messages, lang: state.lang, onJump: jumpToMessage }));
+  menu.appendChild(el("div", { class: "chat-menu-sep" }));
+  addItem("clock", isEn ? "Scheduled Messages" : "الرسائل المجدولة", () => openScheduledMessagesModal({ isEn, conv, myProfile: state.myProfile, lang: state.lang }));
+  addItem("bell", isEn ? "Smart Reminders" : "التذكيرات الذكية", () => openSmartRemindersModal({ isEn, conv, myProfile: state.myProfile, lang: state.lang }));
+  addItem("palette", isEn ? "Photo Studio" : "استوديو الصور", () => openPhotoStudioModal({ isEn, onSendFile: handleFileSelected }));
+  addItem("sliders", isEn ? "Audio Studio" : "استوديو الصوت", () => openAudioStudioModal({ isEn, onSendFile: handleFileSelected }));
+  addItem("sparkles", isEn ? "Sticker Studio" : "استوديو الملصقات", () => openStickerMakerModal({ isEn, myProfile: state.myProfile, onSendSticker: sendStickerToActiveChat }));
+  addItem("edit", isEn ? "Annotate Image" : "التعليق والتوقيع على صورة", () => openImageAnnotatorModal({ isEn, onSendFile: handleFileSelected }));
+  addItem("video", isEn ? "Video Note" : "رسالة فيديو دائرية", () => openVideoNoteRecorderModal({ isEn, onSendVideoNote: sendVideoNoteToActiveChat }));
+  if (isGrp) {
+    addItem("barChart", isEn ? "Group Polls & Quizzes" : "استطلاعات الرأي والمسابقات", () => openGroupPollsModal({ isEn, conv, myProfile: state.myProfile }));
+    addItem("calendar", isEn ? "Group Events" : "الفعاليات والمواعيد", () => openGroupEventsModal({ isEn, conv, myProfile: state.myProfile, lang: state.lang }));
+    addItem("hash", isEn ? "Group Topics" : "مواضيع المجموعة", () => openGroupTopicsModal({
+      isEn,
+      conv,
+      myProfile: state.myProfile,
+      activeTopicId: state.activeTopicId,
+      onSelectTopic: (tid) => {
+        state.activeTopicId = tid;
+        renderGroupTopicsBar(conv);
+        renderMessages();
+      }
+    }));
+  }
   menu.appendChild(el("div", { class: "chat-menu-sep" }));
   addItem("timer", hrs > 0 ? (isEn ? `Disappearing (${hrs}h)` : `الرسائل المختفية (${hrs}س)`) : (isEn ? "Disappearing Messages" : "الرسائل ذاتية الاختفاء"), () => {
     openDisappearingTimerModal({
@@ -1583,6 +1880,41 @@ function renderSavedWorkspaceBar(conv) {
   }
 }
 
+function renderGroupTopicsBar(conv) {
+  const bar = $("group-topics-bar");
+  if (!bar) return;
+  const isGrp = Boolean(conv && (conv.isGroup || conv.id.startsWith("group_")));
+  clear(bar);
+  if (!isGrp || !state.groupTopics.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  const isEn = state.lang === "en";
+  bar.classList.remove("hidden");
+  bar.appendChild(el("button", {
+    type: "button",
+    class: `chip${!state.activeTopicId ? " active" : ""}`,
+    text: isEn ? "All" : "الكل",
+    onclick: () => {
+      state.activeTopicId = "";
+      renderGroupTopicsBar(conv);
+      renderMessages();
+    }
+  }));
+  for (const topic of state.groupTopics) {
+    bar.appendChild(el("button", {
+      type: "button",
+      class: `chip${state.activeTopicId === topic.id ? " active" : ""}`,
+      text: `${topic.iconEmoji || "💬"} ${topic.title}`,
+      onclick: () => {
+        state.activeTopicId = topic.id;
+        renderGroupTopicsBar(conv);
+        renderMessages();
+      }
+    }));
+  }
+}
+
 function openConversation(convId) {
   closeChatPopovers();
   state.activeConvId = convId;
@@ -1590,6 +1922,10 @@ function openConversation(convId) {
   state.replyTo = null;
   state.editingMsg = null;
   state.savedFilter = "all";
+  state.groupTopics = [];
+  state.activeTopicId = "";
+  state.selectedMsgIds = new Set();
+  renderSelectionActionBar();
   updateContextBar();
 
   $("empty-state")?.classList.add("hidden");
@@ -1600,11 +1936,21 @@ function openConversation(convId) {
   const conv = state.conversations.find((c) => c.id === convId);
   applyActiveChatTheme(convId);
   updateChatHeader();
+  renderGroupTopicsBar(conv);
   renderSavedWorkspaceBar(conv);
   renderSidebarList();
   renderLockedVaultBar();
   markConversationRead(convId, state.myProfile.userId);
   syncComposerActionButtons();
+
+  topicsUnsub?.();
+  topicsUnsub = null;
+  if (conv && (conv.isGroup || conv.id.startsWith("group_"))) {
+    topicsUnsub = subscribeGroupTopics(convId, (topics) => {
+      state.groupTopics = topics;
+      renderGroupTopicsBar(state.conversations.find((c) => c.id === convId));
+    });
+  }
 
   msgUnsub?.();
   clear($("messages-container"));
@@ -1627,14 +1973,21 @@ function closeActivePane() {
   state.activeConvId = null;
   state.activeChannelId = null;
   state.savedFilter = "all";
+  state.groupTopics = [];
+  state.activeTopicId = "";
+  state.selectedMsgIds = new Set();
+  renderSelectionActionBar();
   msgUnsub?.();
   msgUnsub = null;
+  topicsUnsub?.();
+  topicsUnsub = null;
   channelPostsUnsub?.();
   channelPostsUnsub = null;
   applyActiveChatTheme(null);
   $("chat-ai-balance-slot")?.classList.add("hidden");
   $("disappearing-banner")?.classList.add("hidden");
   $("pinned-message-banner")?.classList.add("hidden");
+  $("group-topics-bar")?.classList.add("hidden");
   $("saved-workspace-bar")?.classList.add("hidden");
   $("chat-view")?.classList.add("hidden");
   $("channel-view")?.classList.add("hidden");
@@ -1695,6 +2048,12 @@ async function resolveMediaElement(msg, convId) {
               openImageLightbox(blobUrl, msg.caption || msg.fileName || t("photoMessage"));
             }
           }));
+        } else if (type === "sticker") {
+          placeholder.appendChild(el("img", { class: "msg-sticker-img", src: blobUrl, alt: msg.fileName || "Sticker" }));
+        } else if (type === "video_note") {
+          placeholder.appendChild(el("video", { class: "msg-video-note", controls: true, playsinline: true, src: blobUrl, onclick: (e) => e.stopPropagation() }));
+        } else if (type === "video") {
+          placeholder.appendChild(el("video", { class: "msg-video", controls: true, playsinline: true, src: blobUrl, onclick: (e) => e.stopPropagation() }));
         } else if (type === "audio" || type === "voice") {
           placeholder.appendChild(el("audio", { class: "msg-audio", controls: true, src: blobUrl }));
         } else {
@@ -1713,6 +2072,12 @@ async function resolveMediaElement(msg, convId) {
     return placeholder;
   }
 
+  if (type === "sticker") {
+    const src = safeImageSrc(raw);
+    return src
+      ? el("img", { class: "msg-sticker-img", src, alt: msg.fileName || "Sticker", loading: "lazy" })
+      : el("div", { class: "msg-deleted-row" }, svgIcon("sparkles", { size: 16 }), el("span", { text: state.lang === "en" ? "Sticker" : "ملصق" }));
+  }
   if (type === "image") {
     const src = safeImageSrc(raw);
     return src
@@ -1734,15 +2099,25 @@ async function resolveMediaElement(msg, convId) {
       ? el("audio", { class: "msg-audio", controls: true, src, onclick: (e) => e.stopPropagation() })
       : el("div", { class: "msg-deleted-row" }, svgIcon("mic", { size: 16 }), el("span", { text: t("voiceMessage") }));
   }
+  if (type === "video_note" || type === "video") {
+    const src = safeVideoSrc(raw);
+    if (src) {
+      return el("video", {
+        class: type === "video_note" ? "msg-video-note" : "msg-video",
+        controls: true,
+        playsinline: true,
+        src,
+        onclick: (e) => e.stopPropagation()
+      });
+    }
+    return el("div", { class: "msg-deleted-row" }, svgIcon("video", { size: 16 }), el("span", { text: msg.caption || t("videoMessage") }));
+  }
   if (type === "file") {
     const href = safeFileDataUrl(raw, msg.fileName);
     const label = `${msg.fileName || t("fileMessage")}${msg.fileSize ? ` (${msg.fileSize})` : ""}`;
     return href
       ? el("a", { class: "msg-file-link", href, download: msg.fileName || "file", onclick: (e) => e.stopPropagation() }, svgIcon("file", { size: 17 }), el("span", { text: label }))
       : el("div", { class: "msg-deleted-row" }, svgIcon("file", { size: 16 }), el("span", { text: label }));
-  }
-  if (type === "video") {
-    return el("div", { class: "msg-deleted-row" }, svgIcon("video", { size: 16 }), el("span", { text: msg.caption || t("videoMessage") }));
   }
   return null;
 }
@@ -1763,6 +2138,7 @@ function renderMessages() {
 
   for (const msg of state.messages) {
     if ((msg.deletedByIds || []).includes(uid)) continue;
+    if (isGroup && state.activeTopicId && (msg.topicId || "") !== state.activeTopicId) continue;
     if (inSelfNotes && state.savedFilter !== "all") {
       if (msg.isDeletedForEveryone || msg.messageType === "deleted") continue;
       const cls = classifySavedWorkspace(msg);
@@ -1782,17 +2158,16 @@ function renderMessages() {
 
     const isOut = msg.senderId === uid;
     const isDeleted = msg.isDeletedForEveryone || msg.messageType === "deleted";
-    const isImageBubble = !isDeleted && !msg.isViewOnce && msg.messageType === "image";
+    const mType = msg.messageType || "text";
+    const isImageBubble = !isDeleted && !msg.isViewOnce && (mType === "image" || mType === "sticker" || mType === "video_note");
+    const isMediaCornerMenu = !isDeleted && !msg.isViewOnce && (mType === "image" || mType === "video" || mType === "sticker" || mType === "video_note");
+    const isBorderlessMedia = !isDeleted && !msg.isViewOnce && (mType === "sticker" || mType === "video_note");
+    const inSelMode = state.selectedMsgIds.size > 0;
+    const isChecked = state.selectedMsgIds.has(msg.id);
+
     const bubble = el("div", {
-      class: `msg-bubble${isDeleted ? " deleted" : ""}${isImageBubble ? " media-only" : ""}`,
-      dataset: { msgId: msg.id },
-      onclick: (e) => {
-        if (isDeleted) return;
-        e.stopPropagation();
-        const wasSelected = bubble.classList.contains("is-selected");
-        document.querySelectorAll(".msg-bubble.is-selected").forEach((n) => n.classList.remove("is-selected"));
-        if (!wasSelected) bubble.classList.add("is-selected");
-      }
+      class: `msg-bubble${isDeleted ? " deleted" : ""}${isImageBubble ? " media-only" : ""}${isBorderlessMedia ? " borderless-media" : ""}`,
+      dataset: { msgId: msg.id }
     });
 
     if (isGroup && !isOut && !isDeleted) {
@@ -1812,7 +2187,7 @@ function renderMessages() {
       bubble.appendChild(el("div", { class: "msg-deleted-row" }, svgIcon("ban", { size: 15 }), el("span", { text: t("deletedMessage") })));
     } else if (msg.isViewOnce) {
       bubble.appendChild(el("div", { class: "msg-deleted-row" }, svgIcon("eye", { size: 15 }), el("span", { text: t("viewOnceMessage") })));
-    } else if ((msg.messageType || "text") === "text") {
+    } else if (mType === "text") {
       bubble.appendChild(el("div", { class: "msg-text", text: msg.plainText || "" }));
     } else {
       resolveMediaElement(msg, state.activeConvId).then((node) => {
@@ -1840,6 +2215,10 @@ function renderMessages() {
             text: cnt > 1 ? `${emoji} ${cnt}` : emoji,
             onclick: (e) => {
               e.stopPropagation();
+              if (state.selectedMsgIds.size > 0) {
+                toggleMessageSelection(msg.id);
+                return;
+              }
               toggleMessageReaction(state.activeConvId, msg, uid, emoji);
             }
           })
@@ -1865,110 +2244,68 @@ function renderMessages() {
     );
     bubble.appendChild(meta);
 
-    // Floating quick actions pill (matching MessageContextMenuPolicy.kt)
-    if (!isDeleted) {
-      const isEn = state.lang === "en";
-      const canDeleteAll = isOut && Date.now() - ms <= APP_CONFIG.deleteForEveryoneWindowMs;
-      const canCopy = ((msg.messageType || "text") === "text" && isReadablePlainText(msg.plainText)) || isReadablePlainText(msg.caption);
-      const copyPayload = (msg.messageType || "text") === "text" ? msg.plainText : msg.caption;
-      const closePill = () => bubble.classList.remove("is-selected");
-      const actions = el("div", { class: "msg-quick-actions", onclick: (e) => e.stopPropagation() },
-        el("button", { class: "mini-action", type: "button", text: "❤️", title: "❤️", onclick: () => { toggleMessageReaction(state.activeConvId, msg, uid, "❤️"); closePill(); } }),
-        el("button", { class: "mini-action", type: "button", text: "👍", title: "👍", onclick: () => { toggleMessageReaction(state.activeConvId, msg, uid, "👍"); closePill(); } }),
-        el("button", {
-          class: "mini-action",
-          type: "button",
-          title: t("reply"),
-          "aria-label": t("reply"),
-          onclick: () => {
-            state.editingMsg = null;
-            state.replyTo = {
-              id: msg.id,
-              senderName: msg.senderName || "User",
-              preview: (msg.plainText || msg.caption || msg.messageType || "").slice(0, 100)
-            };
-            updateContextBar();
-            closePill();
-          }
-        }, svgIcon("reply", { size: 15 })),
-        canCopy
-          ? el("button", {
-              class: "mini-action",
-              type: "button",
-              title: t("copy"),
-              "aria-label": t("copy"),
-              onclick: async () => {
-                await navigator.clipboard?.writeText(String(copyPayload || "")).catch(() => {});
-                showToast(t("copied"));
-                closePill();
-              }
-            }, svgIcon("copy", { size: 14 }))
-          : null,
-        (msg.messageType || "text") === "text" && isOut
-          ? el("button", {
-              class: "mini-action",
-              type: "button",
-              title: t("edit"),
-              "aria-label": t("edit"),
-              onclick: () => {
-                state.replyTo = null;
-                state.editingMsg = msg;
-                updateContextBar();
-                closePill();
-              }
-            }, svgIcon("edit", { size: 15 }))
-          : null,
-        el("button", {
-          class: "mini-action",
-          type: "button",
-          title: msg.isStarred ? t("unstar") : t("star"),
-          "aria-label": msg.isStarred ? t("unstar") : t("star"),
-          onclick: () => { toggleMessageStar(state.activeConvId, msg.id, !msg.isStarred); closePill(); }
-        }, svgIcon("star", { size: 15, filled: Boolean(msg.isStarred) })),
-        el("button", {
-          class: "mini-action",
-          type: "button",
-          title: msg.isImportant ? (isEn ? "Unmark important" : "إلغاء مهم") : (isEn ? "Mark important" : "تحديد كمهم"),
-          "aria-label": isEn ? "Important" : "مهم",
-          onclick: () => { toggleMessageImportant(state.activeConvId, msg.id, !msg.isImportant); closePill(); }
-        }, svgIcon("flag", { size: 14, filled: Boolean(msg.isImportant) })),
-        conv
-          ? el("button", {
-              class: "mini-action",
-              type: "button",
-              title: msg.isPinned ? t("unpin") : t("pin"),
-              "aria-label": msg.isPinned ? t("unpin") : t("pin"),
-              onclick: () => { toggleMessagePin(conv, msg.id, !msg.isPinned); closePill(); }
-            }, svgIcon("pin", { size: 15 }))
-          : null,
-        el("button", {
-          class: "mini-action",
-          type: "button",
-          title: isEn ? "Info" : "معلومات",
-          "aria-label": isEn ? "Info" : "معلومات",
-          onclick: () => { openMessageInfoModal({ isEn, msg, ms, lang: state.lang }); closePill(); }
-        }, svgIcon("info", { size: 14 })),
-        el("button", {
-          class: "mini-action danger",
-          type: "button",
-          title: t("deleteForMe"),
-          "aria-label": t("deleteForMe"),
-          onclick: () => { deleteMessageForMe(state.activeConvId, msg.id, uid); closePill(); }
-        }, svgIcon("trash", { size: 15 })),
-        canDeleteAll
-          ? el("button", {
-              class: "mini-action danger",
-              type: "button",
-              style: { fontSize: "11px", fontWeight: "700", padding: "0 8px" },
-              text: t("deleteForEveryone"),
-              onclick: () => { deleteMessageForEveryone(state.activeConvId, msg.id); closePill(); }
-            })
-          : null
-      );
-      bubble.appendChild(actions);
+    // Compact 3-dots contextual button (overlay corner for media, whisper-subtle beside bubble for text/audio/file)
+    let moreBtn = null;
+    if (!isDeleted && !inSelMode) {
+      moreBtn = el("button", {
+        type: "button",
+        class: `msg-more-btn${isMediaCornerMenu ? " msg-more-btn-overlay" : ""}`,
+        title: state.lang === "en" ? "Message options" : "خيارات الرسالة",
+        "aria-label": state.lang === "en" ? "Message options" : "خيارات الرسالة",
+        onclick: (e) => {
+          e.stopPropagation();
+          openMessageActionsSheet(msg, conv, ms);
+        }
+      }, svgIcon("more", { size: 16 }));
+      if (isMediaCornerMenu) bubble.appendChild(moreBtn);
     }
 
-    container.appendChild(el("div", { class: `msg-row ${isOut ? "out" : "in"}` }, bubble));
+    // Long-press enters multi-select mode cleanly
+    if (!isDeleted) {
+      let lpTimer = null;
+      let lpMoved = false;
+      bubble.addEventListener("pointerdown", (e) => {
+        if (e.button === 2) return;
+        lpMoved = false;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          if (!lpMoved) {
+            navigator.vibrate?.(18);
+            toggleMessageSelection(msg.id);
+          }
+        }, 460);
+      });
+      const cancelLp = () => {
+        if (lpTimer) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+        }
+      };
+      bubble.addEventListener("pointermove", () => { lpMoved = true; cancelLp(); });
+      bubble.addEventListener("pointerup", cancelLp);
+      bubble.addEventListener("pointercancel", cancelLp);
+      bubble.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openMessageActionsSheet(msg, conv, ms);
+      });
+    }
+
+    const rowInner = el("div", { class: "msg-row-wrap" }, bubble, (!isMediaCornerMenu && moreBtn) ? moreBtn : null);
+    const checkEl = inSelMode && !isDeleted
+      ? el("span", { class: `msg-select-check${isChecked ? " checked" : ""}`, "aria-hidden": "true" },
+          isChecked ? svgIcon("check", { size: 14, strokeWidth: 2.8 }) : null)
+      : null;
+
+    const row = el("div", {
+      class: `msg-row ${isOut ? "out" : "in"}${inSelMode ? " selection-active" : ""}${isChecked ? " is-checked" : ""}`,
+      onclick: (e) => {
+        if (state.selectedMsgIds.size === 0 || isDeleted) return;
+        e.stopPropagation();
+        toggleMessageSelection(msg.id);
+      }
+    }, checkEl, rowInner);
+
+    container.appendChild(row);
   }
 
   if (inSelfNotes && state.savedFilter !== "all" && renderedCount === 0) {
@@ -1980,6 +2317,466 @@ function renderMessages() {
   if (nearBottom || container.scrollTop === 0) {
     container.scrollTop = container.scrollHeight;
   }
+}
+
+/* ==================== V15: MESSAGE 3-DOT SHEET & MULTI-SELECT ==================== */
+
+async function resolveMessageMediaFile(msg, convId) {
+  const type = msg.messageType || "text";
+  const raw = msg.plainText || "";
+  const mimeHint =
+    type === "image" ? "image/jpeg"
+    : type === "sticker" ? "image/png"
+    : type === "audio" || type === "voice" ? "audio/webm"
+    : type === "video" || type === "video_note" ? "video/mp4"
+    : "application/octet-stream";
+  const fallbackName =
+    msg.fileName ||
+    (type === "image" ? "novachat_photo.jpg"
+      : type === "sticker" ? "novachat_sticker.png"
+      : type === "audio" || type === "voice" ? "novachat_audio.webm"
+      : type === "video" || type === "video_note" ? "novachat_video.mp4"
+      : "novachat_file");
+  const ptr = parseStoragePointer(raw);
+  let url = "";
+  if (ptr) {
+    const cacheKey = `${convId}:${ptr.path}`;
+    url = mediaBlobCache.get(cacheKey) || await resolveStorageMediaUrl(ptr.path, ptr.iv, convId, mimeHint);
+    mediaBlobCache.set(cacheKey, url);
+  } else if (type === "image" || type === "sticker") {
+    url = safeImageSrc(raw);
+  } else if (type === "audio" || type === "voice") {
+    url = safeAudioSrc(raw);
+  } else if (type === "video" || type === "video_note") {
+    url = safeVideoSrc(raw);
+  } else if (type === "file") {
+    url = safeFileDataUrl(raw, fallbackName);
+  }
+  if (!url) return null;
+  const resp = await fetch(url);
+  const blob = await resp.blob();
+  return new File([blob], fallbackName, { type: blob.type || mimeHint });
+}
+
+async function downloadMessageMedia(msg, convId) {
+  try {
+    const file = await resolveMessageMediaFile(msg, convId);
+    if (!file) {
+      showToast(state.lang === "en" ? "Media unavailable." : "تعذر تجهيز الملف للتحميل.");
+      return false;
+    }
+    const dlUrl = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = dlUrl;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+    return true;
+  } catch {
+    showToast(state.lang === "en" ? "Download failed." : "فشل تحميل الملف.");
+    return false;
+  }
+}
+
+function toggleMessageSelection(msgId) {
+  if (!msgId) return;
+  if (state.selectedMsgIds.has(msgId)) state.selectedMsgIds.delete(msgId);
+  else state.selectedMsgIds.add(msgId);
+  renderSelectionActionBar();
+  renderMessages();
+}
+
+function clearMessageSelection() {
+  if (state.selectedMsgIds.size === 0) return;
+  state.selectedMsgIds.clear();
+  renderSelectionActionBar();
+  renderMessages();
+}
+
+function getSelectedMessages() {
+  const uid = state.myProfile?.userId || "";
+  return state.messages.filter(
+    (m) =>
+      state.selectedMsgIds.has(m.id) &&
+      !(m.deletedByIds || []).includes(uid) &&
+      !m.isDeletedForEveryone &&
+      m.messageType !== "deleted"
+  );
+}
+
+function openMessageActionsSheet(msg, conv, ms) {
+  const uid = state.myProfile?.userId || "";
+  const isEn = state.lang === "en";
+  const isOut = msg.senderId === uid;
+  const mType = msg.messageType || "text";
+  const canDeleteAll = isOut && Date.now() - ms <= APP_CONFIG.deleteForEveryoneWindowMs;
+  const canCopy = (mType === "text" && isReadablePlainText(msg.plainText)) || isReadablePlainText(msg.caption);
+  const copyPayload = mType === "text" ? msg.plainText : msg.caption;
+
+  const typeLabelMap = {
+    text: isEn ? "Text message" : "رسالة نصية",
+    image: isEn ? "Photo" : "صورة",
+    audio: isEn ? "Audio" : "مقطع صوتي",
+    voice: isEn ? "Voice note" : "تسجيل صوتي",
+    video: isEn ? "Video" : "فيديو",
+    video_note: isEn ? "Video note" : "رسالة فيديو دائرية",
+    sticker: isEn ? "Sticker" : "ملصق",
+    file: isEn ? "Document" : "ملف"
+  };
+
+  const reactRow = el("div", { class: "msg-sheet-reactions" },
+    ...["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
+      el("button", {
+        type: "button",
+        class: "msg-sheet-emoji",
+        text: emoji,
+        onclick: () => {
+          toggleMessageReaction(state.activeConvId, msg, uid, emoji);
+          closeModal();
+        }
+      })
+    )
+  );
+
+  const list = el("div", { class: "msg-sheet-list" });
+  const addSheetItem = (iconName, label, onClick, variant = "") => {
+    list.appendChild(
+      el("button", {
+        type: "button",
+        class: `msg-sheet-item${variant ? ` ${variant}` : ""}`,
+        onclick: () => {
+          closeModal();
+          onClick();
+        }
+      }, svgIcon(iconName, { size: 18 }), el("span", { text: label }))
+    );
+  };
+  const addDivider = () => list.appendChild(el("div", { class: "msg-sheet-divider" }));
+
+  // Type-specific editing & saving tools
+  if (mType === "image" && !msg.isViewOnce) {
+    addSheetItem("palette", isEn ? "Edit in Photo Studio" : "تعديل في استوديو الصور", async () => {
+      const f = await resolveMessageMediaFile(msg, state.activeConvId);
+      if (f) openPhotoStudioModal({ isEn, initialFile: f, onSendFile: handleFileSelected });
+      else showToast(isEn ? "Could not load photo." : "تعذر تحميل الصورة.");
+    }, "accent");
+    addSheetItem("edit", isEn ? "Annotate / Draw on Photo" : "رسم وتعليق على الصورة", async () => {
+      const f = await resolveMessageMediaFile(msg, state.activeConvId);
+      if (f) openImageAnnotatorModal({ isEn, initialFile: f, onSendFile: handleFileSelected });
+      else showToast(isEn ? "Could not load photo." : "تعذر تحميل الصورة.");
+    }, "accent");
+    addSheetItem("sparkles", isEn ? "Create Sticker from Photo" : "تحويل الصورة إلى ملصق", async () => {
+      const f = await resolveMessageMediaFile(msg, state.activeConvId);
+      if (f) openStickerMakerModal({ isEn, myProfile: state.myProfile, initialFile: f, onSendSticker: sendStickerToActiveChat });
+      else showToast(isEn ? "Could not load photo." : "تعذر تحميل الصورة.");
+    }, "accent");
+    addSheetItem("download", isEn ? "Save Photo" : "حفظ الصورة", () => downloadMessageMedia(msg, state.activeConvId));
+    addDivider();
+  } else if ((mType === "audio" || mType === "voice") && !msg.isViewOnce) {
+    addSheetItem("sliders", isEn ? "Edit in Audio Studio" : "تعديل في استوديو الصوت", async () => {
+      const f = await resolveMessageMediaFile(msg, state.activeConvId);
+      if (f) openAudioStudioModal({ isEn, initialFile: f, onSendFile: handleFileSelected });
+      else showToast(isEn ? "Could not load audio." : "تعذر تحميل الصوت.");
+    }, "accent");
+    addSheetItem("download", isEn ? "Save Audio" : "حفظ الصوت", () => downloadMessageMedia(msg, state.activeConvId));
+    addDivider();
+  } else if ((mType === "video" || mType === "video_note" || mType === "file" || mType === "sticker") && !msg.isViewOnce) {
+    addSheetItem(
+      "download",
+      mType === "file"
+        ? (isEn ? "Download File" : "تحميل الملف")
+        : (isEn ? "Save Media" : "حفظ الوسائط"),
+      () => downloadMessageMedia(msg, state.activeConvId),
+      "accent"
+    );
+    addDivider();
+  }
+
+  // Common actions
+  addSheetItem("reply", t("reply"), () => {
+    state.editingMsg = null;
+    state.replyTo = {
+      id: msg.id,
+      senderName: msg.senderName || "User",
+      preview: (msg.plainText || msg.caption || msg.messageType || "").slice(0, 100)
+    };
+    updateContextBar();
+  });
+  if (canCopy) {
+    addSheetItem("copy", t("copy"), async () => {
+      await navigator.clipboard?.writeText(String(copyPayload || "")).catch(() => {});
+      showToast(t("copied"));
+    });
+  }
+  if (mType === "text" && isOut) {
+    addSheetItem("edit", t("edit"), () => {
+      state.replyTo = null;
+      state.editingMsg = msg;
+      updateContextBar();
+    });
+  }
+  addSheetItem("star", msg.isStarred ? t("unstar") : t("star"), () =>
+    toggleMessageStar(state.activeConvId, msg.id, !msg.isStarred)
+  );
+  addSheetItem("flag", msg.isImportant ? (isEn ? "Unmark Important" : "إلغاء مهم") : (isEn ? "Mark Important" : "تحديد كمهم"), () =>
+    toggleMessageImportant(state.activeConvId, msg.id, !msg.isImportant)
+  );
+  if (conv) {
+    addSheetItem("pin", msg.isPinned ? t("unpin") : t("pin"), () =>
+      toggleMessagePin(conv, msg.id, !msg.isPinned)
+    );
+  }
+  addSheetItem("forward", isEn ? "Forward" : "إعادة توجيه", () => {
+    openForwardMessageModal({
+      isEn,
+      msg,
+      conversations: state.conversations,
+      myProfile: state.myProfile,
+      getDisplay: getConversationDisplay
+    });
+  });
+  addSheetItem("info", isEn ? "Message Info" : "معلومات الرسالة", () =>
+    openMessageInfoModal({ isEn, msg, ms, lang: state.lang })
+  );
+  addDivider();
+  addSheetItem("check", isEn ? "Select Message" : "تحديد الرسالة (تحديد متعدد)", () => {
+    toggleMessageSelection(msg.id);
+  }, "accent");
+  addDivider();
+  addSheetItem("trash", t("deleteForMe"), () =>
+    deleteMessageForMe(state.activeConvId, msg.id, uid), "danger"
+  );
+  if (canDeleteAll) {
+    addSheetItem("ban", t("deleteForEveryone"), () =>
+      deleteMessageForEveryone(state.activeConvId, msg.id), "danger"
+    );
+  }
+
+  openModal({
+    title: isEn ? "Message Options" : "خيارات الرسالة",
+    bodyNodes: [
+      el("div", { class: "msg-sheet-type-tag", text: typeLabelMap[mType] || typeLabelMap.text }),
+      reactRow,
+      list
+    ]
+  });
+}
+
+function renderSelectionActionBar() {
+  const bar = $("selection-action-bar");
+  const header = document.querySelector("#chat-view .chat-header");
+  if (!bar) return;
+  const selected = getSelectedMessages();
+  if (selected.length === 0) {
+    bar.classList.add("hidden");
+    header?.classList.remove("hidden");
+    clear(bar);
+    return;
+  }
+
+  header?.classList.add("hidden");
+  bar.classList.remove("hidden");
+  clear(bar);
+
+  const uid = state.myProfile?.userId || "";
+  const isEn = state.lang === "en";
+  const conv = state.conversations.find((c) => c.id === state.activeConvId);
+  const count = selected.length;
+  const single = count === 1 ? selected[0] : null;
+  const singleType = single ? (single.messageType || "text") : "";
+
+  const copyable = selected.filter((m) =>
+    ((m.messageType || "text") === "text" && isReadablePlainText(m.plainText)) ||
+    isReadablePlainText(m.caption)
+  );
+  const mediaMsgs = selected.filter((m) =>
+    ["image", "audio", "voice", "video", "video_note", "file", "sticker"].includes(m.messageType || "") &&
+    !m.isViewOnce
+  );
+  const allMineDeletable = selected.every(
+    (m) => m.senderId === uid && Date.now() - (tsMillis(m.createdAt) || Date.now()) <= APP_CONFIG.deleteForEveryoneWindowMs
+  );
+  const allStarred = selected.every((m) => Boolean(m.isStarred));
+  const allImportant = selected.every((m) => Boolean(m.isImportant));
+
+  const left = el("div", { class: "selection-bar-left" },
+    el("button", {
+      type: "button",
+      class: "icon-btn",
+      "aria-label": isEn ? "Cancel selection" : "إلغاء التحديد",
+      onclick: clearMessageSelection
+    }, svgIcon("close", { size: 19 })),
+    el("span", { class: "selection-count-badge", text: isEn ? `${count} selected` : `${count} محدد` }),
+    el("button", {
+      type: "button",
+      class: "sel-action-btn",
+      text: isEn ? "All" : "الكل",
+      onclick: () => {
+        const aliveIds = state.messages
+          .filter((m) => !(m.deletedByIds || []).includes(uid) && !m.isDeletedForEveryone && m.messageType !== "deleted")
+          .map((m) => m.id);
+        state.selectedMsgIds = new Set(aliveIds);
+        renderSelectionActionBar();
+        renderMessages();
+      }
+    })
+  );
+
+  const actions = el("div", { class: "selection-bar-actions" });
+  const addSelBtn = (iconName, label, onClick, cls = "") => {
+    actions.appendChild(
+      el("button", {
+        type: "button",
+        class: `sel-action-btn${cls ? ` ${cls}` : ""}`,
+        title: label,
+        onclick: onClick
+      }, svgIcon(iconName, { size: 15 }), el("span", { text: label }))
+    );
+  };
+
+  // Contextual actions strictly matched to selected message types
+  if (single && singleType === "image" && !single.isViewOnce) {
+    addSelBtn("palette", isEn ? "Studio" : "استوديو", async () => {
+      const f = await resolveMessageMediaFile(single, state.activeConvId);
+      clearMessageSelection();
+      if (f) openPhotoStudioModal({ isEn, initialFile: f, onSendFile: handleFileSelected });
+    });
+    addSelBtn("sparkles", isEn ? "Sticker" : "ملصق", async () => {
+      const f = await resolveMessageMediaFile(single, state.activeConvId);
+      clearMessageSelection();
+      if (f) openStickerMakerModal({ isEn, myProfile: state.myProfile, initialFile: f, onSendSticker: sendStickerToActiveChat });
+    });
+  }
+  if (single && (singleType === "audio" || singleType === "voice") && !single.isViewOnce) {
+    addSelBtn("sliders", isEn ? "Audio Studio" : "استوديو الصوت", async () => {
+      const f = await resolveMessageMediaFile(single, state.activeConvId);
+      clearMessageSelection();
+      if (f) openAudioStudioModal({ isEn, initialFile: f, onSendFile: handleFileSelected });
+    });
+  }
+  if (single) {
+    addSelBtn("reply", t("reply"), () => {
+      state.editingMsg = null;
+      state.replyTo = {
+        id: single.id,
+        senderName: single.senderName || "User",
+        preview: (single.plainText || single.caption || single.messageType || "").slice(0, 100)
+      };
+      clearMessageSelection();
+      updateContextBar();
+    });
+    if (singleType === "text" && single.senderId === uid) {
+      addSelBtn("edit", t("edit"), () => {
+        state.replyTo = null;
+        state.editingMsg = single;
+        clearMessageSelection();
+        updateContextBar();
+      });
+    }
+    if (conv) {
+      addSelBtn("pin", single.isPinned ? t("unpin") : t("pin"), () => {
+        toggleMessagePin(conv, single.id, !single.isPinned);
+        clearMessageSelection();
+      });
+    }
+  }
+  if (copyable.length > 0) {
+    addSelBtn("copy", count > 1 ? (isEn ? `Copy (${copyable.length})` : `نسخ (${copyable.length})`) : t("copy"), async () => {
+      const joined = copyable.map((m) => (m.messageType || "text") === "text" ? m.plainText : m.caption).join("\n");
+      await navigator.clipboard?.writeText(joined).catch(() => {});
+      showToast(t("copied"));
+      clearMessageSelection();
+    });
+  }
+  if (mediaMsgs.length > 0) {
+    addSelBtn("download", mediaMsgs.length > 1 ? (isEn ? `Save (${mediaMsgs.length})` : `حفظ (${mediaMsgs.length})`) : (isEn ? "Save" : "حفظ"), async () => {
+      let ok = 0;
+      for (const m of mediaMsgs) {
+        if (await downloadMessageMedia(m, state.activeConvId)) ok++;
+      }
+      if (ok > 0) showToast(isEn ? `Saved ${ok} file(s)` : `تم حفظ ${ok} ملف`);
+      clearMessageSelection();
+    });
+  }
+  addSelBtn("star", allStarred ? t("unstar") : t("star"), async () => {
+    await Promise.all(selected.map((m) => toggleMessageStar(state.activeConvId, m.id, !allStarred)));
+    clearMessageSelection();
+  });
+  addSelBtn("flag", allImportant ? (isEn ? "Unmark" : "إلغاء مهم") : (isEn ? "Important" : "مهم"), async () => {
+    await Promise.all(selected.map((m) => toggleMessageImportant(state.activeConvId, m.id, !allImportant)));
+    clearMessageSelection();
+  });
+  if (single) {
+    addSelBtn("forward", isEn ? "Forward" : "توجيه", () => {
+      const target = single;
+      clearMessageSelection();
+      openForwardMessageModal({
+        isEn,
+        msg: target,
+        conversations: state.conversations,
+        myProfile: state.myProfile,
+        getDisplay: getConversationDisplay
+      });
+    });
+  } else if (copyable.length > 0) {
+    addSelBtn("forward", isEn ? "Forward Text" : "توجيه النص", () => {
+      const combined = {
+        messageType: "text",
+        plainText: copyable.map((m) => `${m.senderName ? `${m.senderName}: ` : ""}${(m.messageType || "text") === "text" ? m.plainText : m.caption}`).join("\n")
+      };
+      clearMessageSelection();
+      openForwardMessageModal({
+        isEn,
+        msg: combined,
+        conversations: state.conversations,
+        myProfile: state.myProfile,
+        getDisplay: getConversationDisplay
+      });
+    });
+  }
+  addSelBtn("trash", isEn ? "Delete" : "حذف", () => {
+    openModal({
+      title: isEn ? `Delete ${count} message(s)?` : `حذف ${count} رسالة؟`,
+      bodyNodes: [
+        el("div", {
+          class: "info-box",
+          text: isEn
+            ? "Choose whether to remove these messages for you only or for everyone."
+            : "اختر حذف الرسائل المحددة لديك فقط أو لدى الجميع."
+        })
+      ],
+      footerNodes: [
+        el("button", { type: "button", class: "btn btn-secondary", text: isEn ? "Cancel" : "إلغاء", onclick: closeModal }),
+        el("button", {
+          type: "button",
+          class: "btn btn-danger",
+          text: t("deleteForMe"),
+          onclick: async () => {
+            closeModal();
+            await Promise.all(selected.map((m) => deleteMessageForMe(state.activeConvId, m.id, uid)));
+            clearMessageSelection();
+          }
+        }),
+        allMineDeletable
+          ? el("button", {
+              type: "button",
+              class: "btn btn-danger",
+              text: t("deleteForEveryone"),
+              onclick: async () => {
+                closeModal();
+                await Promise.all(selected.map((m) => deleteMessageForEveryone(state.activeConvId, m.id)));
+                clearMessageSelection();
+              }
+            })
+          : null
+      ]
+    });
+  }, "danger");
+
+  bar.appendChild(left);
+  bar.appendChild(actions);
 }
 
 /* ==================== CHANNELS ==================== */
@@ -2003,10 +2800,33 @@ function updateChannelHeader() {
 
   const isAdmin = ch.ownerId === uid || (ch.adminIds || []).includes(uid);
   const isSub = (ch.subscriberIds || []).includes(uid);
+  const isMuted = (ch.mutedByIds || []).includes(uid);
   $("channel-composer").classList.toggle("hidden", !isAdmin);
+  $("channel-poll-btn")?.classList.toggle("hidden", !isAdmin);
   $("channel-sub-btn").classList.toggle("hidden", ch.ownerId === uid);
   $("channel-sub-btn").textContent = isSub ? t("subscribed") : t("subscribe");
-  $("channel-sub-btn").className = `btn ${isSub ? "btn-secondary" : "btn-primary"}`;
+  $("channel-sub-btn").className = `btn ${isSub ? "btn-secondary" : "btn-primary"} btn-xs`;
+  const muteBtn = $("channel-mute-btn");
+  if (muteBtn) {
+    muteBtn.classList.toggle("is-muted", isMuted);
+    muteBtn.title = isMuted ? (state.lang === "en" ? "Unmute" : "إلغاء الكتم") : (state.lang === "en" ? "Mute" : "كتم القناة");
+  }
+  const pinBanner = $("channel-pinned-banner");
+  if (pinBanner) {
+    if (ch.pinnedPostPreview) {
+      clear(pinBanner);
+      pinBanner.appendChild(el("div", { class: "pinned-banner-btn" },
+        svgIcon("pin", { size: 15 }),
+        el("div", { class: "pinned-banner-text" },
+          el("span", { class: "pinned-banner-title", text: state.lang === "en" ? "Pinned Post" : "منشور مثبّت" }),
+          el("span", { class: "pinned-banner-preview", text: ch.pinnedPostPreview })
+        )
+      ));
+      pinBanner.classList.remove("hidden");
+    } else {
+      pinBanner.classList.add("hidden");
+    }
+  }
 }
 
 function openChannel(channelId) {
@@ -2038,16 +2858,53 @@ function renderChannelPosts() {
   const uid = state.myProfile?.userId || "";
   if (!ch) return;
 
+  const isAdmin = ch.ownerId === uid || (ch.adminIds || []).includes(uid);
+  const isEn = state.lang === "en";
   for (const post of state.channelPosts) {
     const card = el("div", { class: "channel-post-card" },
       el("div", { class: "channel-post-header" },
-        el("span", { text: post.showAuthorSignature !== false ? (post.authorName || ch.title) : ch.title }),
-        el("span", { text: formatTime(post.createdAtMillis, state.lang) })
+        el("span", { text: `${post.isPinned ? "📌 " : ""}${post.showAuthorSignature !== false ? (post.authorName || ch.title) : ch.title}` }),
+        el("span", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+          isAdmin ? el("button", {
+            type: "button",
+            class: "btn btn-ghost",
+            style: { minHeight: "26px", padding: "0 6px", fontSize: "11px" },
+            text: post.isPinned ? (isEn ? "Unpin" : "إلغاء التثبيت") : (isEn ? "Pin" : "تثبيت"),
+            onclick: () => toggleChannelPinPost(ch, post, !post.isPinned).catch(() => showToast(t("errorGeneric")))
+          }) : null,
+          el("span", { text: formatTime(post.createdAtMillis, state.lang) })
+        )
       )
     );
     const imgSrc = safeImageSrc(post.imageBase64);
     if (imgSrc) card.appendChild(el("img", { class: "msg-media-img", src: imgSrc, alt: ch.title }));
     if (post.text) card.appendChild(el("div", { class: "channel-post-text", text: post.text }));
+
+    if (post.pollQuestion && Array.isArray(post.pollOptions) && post.pollOptions.length > 0) {
+      const votes = post.pollVotes || {};
+      const total = Object.keys(votes).length;
+      const pollWrap = el("div", { class: "channel-poll-card" },
+        el("div", { class: "channel-poll-title", text: `📊 ${post.pollQuestion}` })
+      );
+      post.pollOptions.forEach((opt, idx) => {
+        const count = Object.values(votes).filter((v) => String(v) === String(idx)).length;
+        const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+        const mine = String(votes[uid]) === String(idx);
+        pollWrap.appendChild(el("button", {
+          type: "button",
+          class: `poll-bar-btn${mine ? " selected" : ""}`,
+          onclick: () => voteChannelPoll(ch.id, post, uid, idx).catch(() => showToast(t("errorGeneric")))
+        },
+        el("span", { class: "poll-bar-fill", style: { width: `${pct}%` } }),
+        el("span", { class: "poll-bar-label", text: `${mine ? "✓ " : ""}${opt}` }),
+        el("span", { class: "poll-bar-pct", text: `${pct}% (${count})` })));
+      });
+      pollWrap.appendChild(el("div", {
+        class: "prod-card-meta",
+        text: isEn ? `${total} vote(s)${post.isAnonymousPoll ? " • Anonymous" : ""}` : `${total} صوت${post.isAnonymousPoll ? " • مجهول" : ""}`
+      }));
+      card.appendChild(pollWrap);
+    }
 
     const reactRow = el("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap" } });
     for (const emoji of ["👍", "❤️", "🔥", "🎉"]) {
@@ -2129,6 +2986,46 @@ async function handleFileSelected(file) {
         fileSize: formatBytes(file.size)
       });
     }
+  } catch {
+    showToast(t("errorGeneric"));
+  }
+}
+
+async function sendStickerToActiveChat(rawBase64, label = "sticker") {
+  const conv = state.conversations.find((c) => c.id === state.activeConvId);
+  if (!conv || !rawBase64) return;
+  try {
+    const cleanB64 = String(rawBase64).includes("base64,") ? String(rawBase64).split("base64,").pop() : String(rawBase64);
+    await sendEncryptedMessage({
+      conversation: conv,
+      myProfile: state.myProfile,
+      plainContent: `data:image/webp;base64,${cleanB64}`,
+      messageType: "sticker",
+      fileName: `${String(label || "sticker").slice(0, 32)}.png`,
+      topicId: state.activeTopicId || ""
+    });
+  } catch {
+    showToast(t("errorGeneric"));
+  }
+}
+
+async function sendVideoNoteToActiveChat(blob, durationSec = 0) {
+  const conv = state.conversations.find((c) => c.id === state.activeConvId);
+  if (!conv || !blob) return;
+  try {
+    const ext = blob.type && blob.type.includes("mp4") ? "mp4" : "webm";
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const ptr = await uploadEncryptedMediaBlob(conv.id, bytes, ext);
+    await sendEncryptedMessage({
+      conversation: conv,
+      myProfile: state.myProfile,
+      plainContent: ptr,
+      messageType: "video_note",
+      audioDurationSec: Math.max(1, Math.round(durationSec || 0)),
+      fileName: `videonote-${Date.now()}.${ext}`,
+      fileSize: formatBytes(blob.size),
+      topicId: state.activeTopicId || ""
+    });
   } catch {
     showToast(t("errorGeneric"));
   }
@@ -2321,7 +3218,7 @@ function bindEvents() {
     handleGoogleSignIn($("auth-google-btn"));
   });
 
-  onEl("open-settings-btn", "click", () => openSettingsModal(getModalCtx()));
+  onEl("open-settings-btn", "click", () => openFullSettingsModal(getModalCtx()));
   onEl("open-profile-btn", "click", () => openProfileModal(getModalCtx()));
   onEl("open-linked-devices-btn", "click", () => openLinkedDevicesModal(getModalCtx()));
   onEl("open-requests-btn", "click", () => openRequestsModal(getModalCtx()));
@@ -2439,7 +3336,8 @@ function bindEvents() {
           myProfile: state.myProfile,
           plainContent: text,
           messageType: "text",
-          replyTo: reply
+          replyTo: reply,
+          topicId: state.activeTopicId || ""
         });
       }
     } catch {
@@ -2476,18 +3374,30 @@ function bindEvents() {
     }
     closeChatPopovers();
     state.attachOpen = true;
+    const activeConv = state.conversations.find((c) => c.id === state.activeConvId);
+    const isGrp = Boolean(activeConv && (activeConv.isGroup || activeConv.id.startsWith("group_")));
+    const isEn = state.lang === "en";
     clear(slot);
     slot.appendChild(buildAttachmentSheet({
-      isEn: state.lang === "en",
+      isEn,
+      isGroup: isGrp,
       onPickDocument: () => $("file-input")?.click(),
       onOpenCamera: () => openRealCameraModal({
-        isEn: state.lang === "en",
+        isEn,
         onCaptureBlob: (blob) => handleFileSelected(new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg" }))
       }),
       onPickGallery: () => $("gallery-input")?.click(),
       onPickVideo: () => $("video-input")?.click(),
       onPickAudio: () => $("audio-input")?.click(),
       onSendLocation: sendLiveLocation,
+      onOpenSchedule: () => activeConv && openScheduledMessagesModal({ isEn, conv: activeConv, myProfile: state.myProfile, lang: state.lang }),
+      onOpenPoll: () => activeConv && openGroupPollsModal({ isEn, conv: activeConv, myProfile: state.myProfile }),
+      onOpenEvent: () => activeConv && openGroupEventsModal({ isEn, conv: activeConv, myProfile: state.myProfile, lang: state.lang }),
+      onOpenPhotoStudio: () => openPhotoStudioModal({ isEn, onSendFile: handleFileSelected }),
+      onOpenAudioStudio: () => openAudioStudioModal({ isEn, onSendFile: handleFileSelected }),
+      onOpenStickerMaker: () => openStickerMakerModal({ isEn, myProfile: state.myProfile, onSendSticker: sendStickerToActiveChat }),
+      onOpenAnnotator: () => openImageAnnotatorModal({ isEn, onSendFile: handleFileSelected }),
+      onOpenVideoNote: () => openVideoNoteRecorderModal({ isEn, onSendVideoNote: sendVideoNoteToActiveChat }),
       onClose: closeChatPopovers
     }));
     slot.classList.remove("hidden");
@@ -2530,6 +3440,24 @@ function bindEvents() {
     }
   });
 
+  $("channel-mute-btn")?.addEventListener("click", async () => {
+    const ch = getActiveChannel();
+    if (!ch) return;
+    const isMuted = (ch.mutedByIds || []).includes(state.myProfile.userId);
+    try {
+      await toggleChannelMute(ch, state.myProfile.userId, !isMuted);
+      showToast(!isMuted ? (state.lang === "en" ? "Channel muted." : "تم كتم القناة.") : (state.lang === "en" ? "Channel unmuted." : "تم إلغاء كتم القناة."));
+    } catch {
+      showToast(t("errorGeneric"));
+    }
+  });
+
+  $("channel-poll-btn")?.addEventListener("click", () => {
+    const ch = getActiveChannel();
+    if (!ch) return;
+    openChannelPollModal({ isEn: state.lang === "en", channel: ch, myProfile: state.myProfile });
+  });
+
   $("channel-composer").addEventListener("submit", async (e) => {
     e.preventDefault();
     const ch = getActiveChannel();
@@ -2553,6 +3481,10 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (state.selectedMsgIds.size > 0) {
+        clearMessageSelection();
+        return;
+      }
       closeModal();
       closeChatPopovers();
       document.getElementById("novachat-lightbox")?.remove();
@@ -2568,6 +3500,14 @@ function bindEvents() {
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && loadComfortPrefs().autoLockVault) {
+      lockVaultAndHideActive();
+    } else if (!document.hidden && state.myProfile) {
+      runScheduledAutoSender();
+    }
   });
 }
 
