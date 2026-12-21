@@ -143,7 +143,8 @@ import {
   applyFontScale,
   loadMutedMomentAuthors,
   setMomentAuthorMuted,
-  loadComfortPrefs
+  loadComfortPrefs,
+  loadNotificationVolume
 } from "./settings-screen.js";
 
 applyFontScale(loadFontScale());
@@ -288,6 +289,7 @@ function getModalCtx() {
       renderMomentsStrip();
     },
     onMomentsChanged: () => renderMomentsStrip(),
+    onOpenNovaAi: () => openNovaAiModal(getModalCtx()),
     onOpenLinkedDevices: () => openLinkedDevicesModal(getModalCtx()),
     onOpenVaultPin: () => openVaultPinModal(getModalCtx(), { mode: "setup", onSuccess: () => showToast(state.lang === "en" ? "Vault PIN updated." : "تم تحديث رمز قفل الخزنة.") }),
     vaultUnlocked: state.vaultUnlocked,
@@ -600,6 +602,9 @@ function clearSubscriptions() {
 
 function playIncomingMessageChime(force = false) {
   if (!force && !loadComfortPrefs().messageSound) return;
+  const volPct = loadNotificationVolume();
+  if (!force && volPct <= 0) return;
+  const peakGain = Math.max(0.0005, 0.12 * (Math.max(volPct, force ? 15 : 0) / 100));
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -615,7 +620,7 @@ function playIncomingMessageChime(force = false) {
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, now + idx * 0.085);
       gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
-      gain.gain.exponentialRampToValueAtTime(0.075, now + idx * 0.085 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + idx * 0.085 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.19);
       osc.connect(gain);
       gain.connect(chimeAudioCtx.destination);

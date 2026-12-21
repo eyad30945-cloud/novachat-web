@@ -1,40 +1,43 @@
-/* NovaChat Web v6 — Flagship Emerald/Teal Dark & Light theme matching NovaChat Android */
-
+/* NovaChat Web v18 — Obsidian-Emerald Glass design system matching NovaChat Android */
 :root {
-  --accent: #00a884;
-  --accent-hover: #00c49a;
-  --accent-deep: #008069;
-  --accent-soft: rgba(0, 168, 132, 0.14);
-  --accent-ring: rgba(0, 168, 132, 0.38);
-  --blue-check: #53bdeb;
+  --accent: #16c99e;
+  --accent-hover: #34dfb5;
+  --accent-deep: #008a6c;
+  --accent-mint: #7fe8ce;
+  --accent-soft: rgba(22, 201, 158, 0.14);
+  --accent-ring: rgba(46, 216, 174, 0.42);
+  --glass-bg: rgba(18, 36, 43, 0.78);
+  --glass-border: rgba(46, 216, 174, 0.24);
+  --glass-glow: 0 0 28px rgba(22, 201, 158, 0.14);
+  --blue-check: #5ce1e6;
   --danger: #f15c6d;
   --warning: #ffd279;
 
-  /* Dark theme (exact Color.kt) */
-  --bg-app: #0b141a;
-  --bg-sidebar: #111b21;
-  --bg-panel: #202c33;
-  --bg-header: #111b21;
-  --bg-elevated: #202c33;
-  --bg-hover: #24333b;
-  --bg-active: #2a3942;
-  --bg-chat: #0b141a;
-  --bg-wallpaper-stroke: rgba(134, 150, 160, 0.055);
-  --bubble-in: #202c33;
-  --bubble-out: #005c4b;
-  --bubble-system: rgba(24, 34, 41, 0.92);
+  /* Dark theme — Obsidian-Emerald Glass */
+  --bg-app: #091318;
+  --bg-sidebar: #0f1c22;
+  --bg-panel: #16262e;
+  --bg-header: rgba(15, 28, 34, 0.88);
+  --bg-elevated: #16262e;
+  --bg-hover: #1d313a;
+  --bg-active: #143635;
+  --bg-chat: #091318;
+  --bg-wallpaper-stroke: rgba(127, 232, 206, 0.048);
+  --bubble-in: #17262e;
+  --bubble-out: #055e4b;
+  --bubble-system: rgba(17, 36, 43, 0.92);
   --bubble-system-text: #ffd279;
-  --date-pill-bg: rgba(24, 34, 41, 0.92);
-  --text-primary: #e9edef;
-  --text-secondary: #8696a0;
-  --text-inverse: #0b141a;
-  --border: rgba(134, 150, 160, 0.16);
-  --border-strong: rgba(134, 150, 160, 0.28);
-  --shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --action-pill-bg: rgba(26, 38, 45, 0.96);
-  --radius: 16px;
-  --radius-sm: 10px;
+  --date-pill-bg: rgba(17, 36, 43, 0.9);
+  --text-primary: #edf4f6;
+  --text-secondary: #8fa7b2;
+  --text-inverse: #071612;
+  --border: rgba(127, 232, 206, 0.12);
+  --border-strong: rgba(46, 216, 174, 0.26);
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.56);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32);
+  --action-pill-bg: rgba(20, 40, 46, 0.94);
+  --radius: 20px;
+  --radius-sm: 12px;
 }
 
 [data-theme="light"] {
@@ -3316,6 +3319,374 @@ button, input, textarea, select {
   border-radius: 99px;
   margin-bottom: 8px;
 }
+
+/* =====================================================================
+   V17: Android-Parity Full Vertical Settings Screen
+   ===================================================================== */
+.settings-screen-root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.settings-sub-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-sub-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.settings-screen-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 66vh;
+  overflow-y: auto;
+  padding-inline-end: 2px;
+}
+.settings-screen-footer {
+  margin-top: 10px;
+}
+.settings-screen-footer:empty {
+  display: none;
+}
+.settings-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 10px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.settings-list-item:hover {
+  background: var(--bg-elevated);
+}
+.settings-list-item.danger .settings-item-title {
+  color: var(--danger);
+}
+.settings-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.settings-item-icon.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.settings-item-icon.danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger);
+}
+.settings-item-copy {
+  flex: 1;
+  min-width: 0;
+}
+.settings-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-item-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.settings-item-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.settings-item-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-item-arrow {
+  color: var(--text-secondary);
+  opacity: 0.6;
+  transform: rotate(90deg);
+  flex-shrink: 0;
+}
+[dir="rtl"] .settings-item-arrow {
+  transform: rotate(90deg);
+}
+[dir="ltr"] .settings-item-arrow {
+  transform: rotate(-90deg);
+}
+.settings-ai-card {
+  margin: 8px 2px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-ai-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+.settings-card-divider {
+  height: 1px;
+  background: var(--border);
+  opacity: 0.7;
+}
+.settings-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.settings-switch-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.settings-switch-text {
+  flex: 1;
+  min-width: 0;
+}
+.settings-switch-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.settings-switch-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.settings-list-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 8px 6px;
+}
+.settings-version-foot {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 10px 0 4px;
+  opacity: 0.8;
+}
+.settings-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings-radio-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-radio-item:hover {
+  background: var(--bg-elevated);
+}
+.settings-radio-item.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 700;
+  color: var(--accent);
+}
+.settings-radio-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  border: 2px solid var(--text-secondary);
+  flex-shrink: 0;
+}
+.settings-radio-dot.active {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 48%, transparent 52%);
+}
+.settings-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.settings-rule-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.settings-rule-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-volume-card {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.settings-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.settings-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 14px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.settings-qr-canvas {
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+.settings-storage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.settings-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* =====================================================================
+   V18: Obsidian-Emerald Glass Visual Transformation
+   ===================================================================== */
+html:not([data-theme="light"]) body,
+html:not([data-theme="light"]) .app-shell {
+  background:
+    radial-gradient(circle at 12% 8%, rgba(22, 201, 158, 0.14), transparent 36%),
+    radial-gradient(circle at 88% 92%, rgba(12, 74, 62, 0.34), transparent 44%),
+    linear-gradient(160deg, #091217 0%, #0a1b20 55%, #0c2a24 100%);
+}
+html:not([data-theme="light"]) .sidebar {
+  background: rgba(12, 24, 30, 0.92);
+  backdrop-filter: blur(18px);
+}
+html:not([data-theme="light"]) .sidebar-header,
+html:not([data-theme="light"]) .chat-header {
+  background: rgba(15, 29, 36, 0.86);
+  backdrop-filter: blur(16px);
+  border-bottom-color: rgba(46, 216, 174, 0.14);
+}
+html:not([data-theme="light"]) .empty-pane {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(22, 201, 158, 0.16), transparent 42%),
+    transparent;
+}
+html:not([data-theme="light"]) .empty-logo {
+  border-radius: 26px;
+  box-shadow: 0 0 38px rgba(22, 201, 158, 0.28), 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+html:not([data-theme="light"]) .modal {
+  background: linear-gradient(180deg, rgba(16, 33, 40, 0.96), rgba(11, 25, 30, 0.98));
+  border: 1px solid rgba(46, 216, 174, 0.26);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), 0 0 34px rgba(22, 201, 158, 0.1);
+  backdrop-filter: blur(18px);
+}
+html:not([data-theme="light"]) .settings-ai-card,
+html:not([data-theme="light"]) .settings-qr-card,
+html:not([data-theme="light"]) .settings-storage-card,
+html:not([data-theme="light"]) .settings-volume-card {
+  background: rgba(22, 201, 158, 0.08);
+  border: 1px solid rgba(46, 216, 174, 0.3);
+  box-shadow: 0 0 24px rgba(22, 201, 158, 0.09);
+  border-radius: 20px;
+}
+html:not([data-theme="light"]) .settings-qr-canvas {
+  box-shadow: 0 0 28px rgba(22, 201, 158, 0.28);
+  border: 2px solid rgba(46, 216, 174, 0.45);
+}
+html:not([data-theme="light"]) .msg-bubble-out {
+  background: linear-gradient(145deg, #066d56, #044e3f);
+  border: 1px solid rgba(46, 216, 174, 0.22);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+html:not([data-theme="light"]) .msg-bubble-in {
+  background: rgba(23, 39, 47, 0.92);
+  border: 1px solid rgba(127, 232, 206, 0.1);
+  backdrop-filter: blur(8px);
+}
+html:not([data-theme="light"]) .chat-composer,
+html:not([data-theme="light"]) .composer {
+  background: rgba(12, 26, 31, 0.88);
+  backdrop-filter: blur(16px);
+  border-top-color: rgba(46, 216, 174, 0.14);
+}
+html:not([data-theme="light"]) .composer-input,
+html:not([data-theme="light"]) #message-input {
+  border-radius: 24px;
+  border-color: rgba(46, 216, 174, 0.18);
+  background: rgba(21, 38, 46, 0.92);
+}
+html:not([data-theme="light"]) #send-btn,
+html:not([data-theme="light"]) #voice-btn,
+html:not([data-theme="light"]) .fab-btn {
+  box-shadow: 0 6px 20px rgba(22, 201, 158, 0.34);
+}
+html:not([data-theme="light"]) .chat-row.active {
+  background: linear-gradient(90deg, rgba(22, 201, 158, 0.18), rgba(22, 201, 158, 0.06));
+  border-inline-start: 3px solid var(--accent);
+}
+html:not([data-theme="light"]) .chip.active,
+html:not([data-theme="light"]) .quick-pill {
+  border-color: rgba(46, 216, 174, 0.32);
+}
+
+
 
 
 
