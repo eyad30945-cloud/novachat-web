@@ -112,6 +112,73 @@
         <span id="lbl-google-btn"></span>
       </button>
 
+      <div id="android-app-cta" style="margin-top:14px;padding:12px;border-radius:12px;border:1px solid rgba(0,168,132,0.35);background:rgba(0,168,132,0.08);display:flex;flex-direction:column;gap:8px;text-align:center;">
+        <div id="android-app-cta-label" style="font-size:12.5px;font-weight:700;color:var(--text-primary,#e9edef);">تطبيق NovaChat للأندرويد (v1.5.1)</div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <a id="web-apk-primary-btn" class="btn btn-primary" href="https://github.com/eyad30945-cloud/novachat/releases/latest/download/NovaChat-release.apk" rel="noopener noreferrer" style="min-height:42px;padding:8px 16px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">تحميل التطبيق (APK)</a>
+          <a id="web-apk-secondary-btn" class="btn btn-secondary" href="intent://open#Intent;scheme=novachat;package=com.aistudio.novachat.rtxmqa;S.browser_fallback_url=https%3A%2F%2Fgithub.com%2Feyad30945-cloud%2Fnovachat%2Freleases%2Flatest%2Fdownload%2FNovaChat-release.apk;end" style="min-height:42px;padding:8px 16px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">فتح التطبيق</a>
+        </div>
+      </div>
+      <script>
+        (function () {
+          var key = "novachat_android_opened_hint";
+          var apkUrl = "https://github.com/eyad30945-cloud/novachat/releases/latest/download/NovaChat-release.apk";
+          var openUrl = "intent://open#Intent;scheme=novachat;package=com.aistudio.novachat.rtxmqa;S.browser_fallback_url=" + encodeURIComponent(apkUrl) + ";end";
+          var primary = document.getElementById("web-apk-primary-btn");
+          var secondary = document.getElementById("web-apk-secondary-btn");
+          var label = document.getElementById("android-app-cta-label");
+          if (!primary || !secondary) return;
+          var isEn = (document.documentElement.lang || "").toLowerCase().indexOf("en") === 0;
+          var isAndroid = /android/i.test(navigator.userAgent || "");
+
+          function syncLabels(installedHint) {
+            isEn = (document.documentElement.lang || "").toLowerCase().indexOf("en") === 0;
+            if (label) {
+              label.textContent = isEn ? "NovaChat Android App (v1.5.1)" : "تطبيق NovaChat للأندرويد (v1.5.1)";
+            }
+            if (installedHint) {
+              primary.textContent = isEn ? "Open NovaChat App" : "فتح التطبيق";
+              primary.setAttribute("href", openUrl);
+              secondary.textContent = isEn ? "Download APK" : "تحميل APK";
+              secondary.setAttribute("href", apkUrl);
+            } else {
+              primary.textContent = isEn ? "Download App (APK)" : "تحميل التطبيق (APK)";
+              primary.setAttribute("href", apkUrl);
+              secondary.textContent = isEn ? "Open App" : "فتح التطبيق";
+              secondary.setAttribute("href", openUrl);
+            }
+          }
+
+          var initialHint = false;
+          try { initialHint = isAndroid && localStorage.getItem(key) === "1"; } catch (_) {}
+          syncLabels(initialHint);
+
+          function watchOpen(el) {
+            el.addEventListener("click", function () {
+              if (el.getAttribute("href") !== openUrl) return;
+              var onVis = function () {
+                if (document.hidden) {
+                  try { localStorage.setItem(key, "1"); } catch (_) {}
+                  syncLabels(true);
+                }
+              };
+              document.addEventListener("visibilitychange", onVis, { once: true });
+              setTimeout(function () { document.removeEventListener("visibilitychange", onVis); }, 1800);
+            });
+          }
+          watchOpen(primary);
+          watchOpen(secondary);
+
+          if (window.MutationObserver) {
+            new MutationObserver(function () {
+              var hint = false;
+              try { hint = isAndroid && localStorage.getItem(key) === "1"; } catch (_) {}
+              syncLabels(hint);
+            }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+          }
+        })();
+      </script>
+
       <div class="auth-footer-links">
         <span id="auth-encrypted-footer"></span>
         <a id="auth-privacy-link" href="https://eyad30945-cloud.github.io/novachat-privacy/" target="_blank" rel="noopener noreferrer"></a>

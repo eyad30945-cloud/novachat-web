@@ -13,6 +13,7 @@
 ## الخطوة 2: رفع ملفات مجلد `web/`
 ارفع جميع الملفات الموجودة داخل `web/` إلى جذر المستودع `novachat-web`:
 - `index.html`
+- `invite.html` *(صفحة فتح الدعوة تلقائياً داخل التطبيق أو تنزيل ملف APK مباشرة)*
 - `styles.css`
 - `app.js`
 - `modals.js`
@@ -25,6 +26,8 @@
 - `manifest.json`
 - `sw.js`
 - `icon-512.png`
+
+> **لتفعيل زر التحميل المباشر للـ APK:** داخل مستودع `novachat-web` افتح **Releases → Create a new release** وارفع ملف `NovaChat-release.apk` (بنفس الاسم) حتى يعمل الرابط `https://github.com/eyad30945-cloud/novachat-web/releases/latest/download/NovaChat-release.apk` تلقائياً.
 
 *(يمكنك رفعها مباشرة من المتصفح عبر **Add file → Upload files**.)*
 

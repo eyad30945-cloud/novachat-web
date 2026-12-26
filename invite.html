@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#00a884" />
+  <meta name="description" content="افتح المحادثة مباشرة في NovaChat أو حمّل التطبيق على أندرويد." />
+  <title>NovaChat — دعوة محادثة</title>
+  <link rel="icon" type="image/png" href="./icon-512.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b141a;
+      --card: #111b21;
+      --border: rgba(255, 255, 255, 0.08);
+      --green: #00a884;
+      --green-dark: #008069;
+      --text: #e9edef;
+      --muted: #8696a0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Cairo", Arial, sans-serif;
+      background: radial-gradient(circle at top, #12332c 0%, var(--bg) 58%);
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 28px 22px;
+      text-align: center;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+    }
+    .logo {
+      width: 82px;
+      height: 82px;
+      border-radius: 22px;
+      object-fit: cover;
+      margin: 0 auto 14px;
+      display: block;
+      box-shadow: 0 10px 28px rgba(0, 168, 132, 0.35);
+    }
+    h1 { font-size: 24px; font-weight: 800; margin-bottom: 6px; }
+    .subtitle { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 18px; }
+    .code-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: rgba(0, 168, 132, 0.12);
+      border: 1px solid rgba(0, 168, 132, 0.35);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 18px;
+      direction: ltr;
+    }
+    .code-val { font-size: 19px; font-weight: 800; color: #38e5b6; letter-spacing: 1px; }
+    .copy-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: none;
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .status {
+      font-size: 13px;
+      color: #a9d9ce;
+      margin-bottom: 16px;
+      min-height: 20px;
+    }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 50px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      margin-bottom: 10px;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--green), var(--green-dark));
+      color: #ffffff;
+    }
+    .btn-download {
+      background: #1f3330;
+      color: #38e5b6;
+      border: 1.5px solid rgba(56, 229, 182, 0.45);
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .note {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img class="logo" src="./icon-512.png" alt="NovaChat" onerror="this.style.display='none'" />
+    <h1>NovaChat</h1>
+    <p class="subtitle" id="subtitle">
+      جارٍ فحص وجود التطبيق على جهازك لفتح المحادثة مباشرةً...
+    </p>
+
+    <div class="code-box" id="code-box" style="display:none;">
+      <span class="code-val" id="code-value"></span>
+      <button class="copy-btn" id="copy-btn" type="button">نسخ</button>
+    </div>
+
+    <div class="status" id="status"></div>
+
+    <a class="btn btn-primary" id="open-app-btn" href="#">فتح المحادثة في التطبيق</a>
+    <a class="btn btn-download" id="download-apk-btn" href="https://github.com/eyad30945-cloud/novachat-web/releases/latest/download/NovaChat-release.apk" download>
+      تحميل تطبيق NovaChat مباشرة (APK)
+    </a>
+    <a class="btn btn-ghost" id="web-btn" href="./">فتح NovaChat Web من المتصفح</a>
+
+    <p class="note" id="note">
+      إذا كان التطبيق غير مثبّت لديك، اضغط على زر التحميل أعلاه ثم ثبّت التطبيق وافتح الرابط مرة أخرى للدخول مباشرةً إلى المحادثة.
+    </p>
+  </main>
+
+  <script>
+    // Direct APK download URL (upload NovaChat-release.apk to your GitHub Release under novachat-web, or change this URL)
+    const APK_DOWNLOAD_URL = "https://github.com/eyad30945-cloud/novachat-web/releases/latest/download/NovaChat-release.apk";
+    const APP_PACKAGE = "com.aistudio.novachat.rtxmqa";
+
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = (params.get("code") || "").trim().toUpperCase();
+    const groupCode = (params.get("group") || "").trim().toUpperCase();
+    const channelCode = (params.get("channel") || "").trim().toUpperCase();
+
+    const targetHost = groupCode ? "group" : channelCode ? "c" : "invite";
+    const targetCode = groupCode || channelCode || inviteCode;
+
+    const codeBox = document.getElementById("code-box");
+    const codeValue = document.getElementById("code-value");
+    const copyBtn = document.getElementById("copy-btn");
+    const statusEl = document.getElementById("status");
+    const subtitleEl = document.getElementById("subtitle");
+    const openBtn = document.getElementById("open-app-btn");
+    const downloadBtn = document.getElementById("download-apk-btn");
+    downloadBtn.href = APK_DOWNLOAD_URL;
+
+    if (targetCode) {
+      codeBox.style.display = "flex";
+      codeValue.textContent = targetCode;
+      copyBtn.addEventListener("click", () => {
+        navigator.clipboard?.writeText(targetCode).then(() => {
+          copyBtn.textContent = "تم النسخ ✓";
+          setTimeout(() => (copyBtn.textContent = "نسخ"), 1800);
+        });
+      });
+    }
+
+    const customSchemeUrl = targetCode
+      ? `novachat://${targetHost}/${encodeURIComponent(targetCode)}`
+      : "novachat://invite";
+
+    const isAndroid = /Android/i.test(navigator.userAgent);
+    const fallbackParam = encodeURIComponent(window.location.href.split("#")[0] + "#install");
+    const androidIntentUrl = targetCode
+      ? `intent://${targetHost}/${encodeURIComponent(targetCode)}#Intent;scheme=novachat;package=${APP_PACKAGE};S.browser_fallback_url=${fallbackParam};end`
+      : `intent://invite#Intent;scheme=novachat;package=${APP_PACKAGE};S.browser_fallback_url=${fallbackParam};end`;
+
+    openBtn.href = isAndroid ? androidIntentUrl : customSchemeUrl;
+
+    const showNotInstalledState = () => {
+      subtitleEl.textContent = "يبدو أن تطبيق NovaChat غير مثبّت على جهازك بعد. حمّله الآن للتواصل المباشر والمشفّر!";
+      statusEl.textContent = "اضغط على زر التحميل بالأسفل لتنزيل التطبيق مباشرة:";
+    };
+
+    if (window.location.hash === "#install") {
+      showNotInstalledState();
+    } else if (isAndroid && targetCode) {
+      let appOpened = false;
+      const markOpened = () => { appOpened = true; };
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) markOpened();
+      });
+      window.addEventListener("pagehide", markOpened);
+
+      // Attempt instant launch if app is already installed
+      setTimeout(() => {
+        window.location.href = androidIntentUrl;
+      }, 250);
+
+      // If still visible after 1.8s, prompt user to download the APK directly
+      setTimeout(() => {
+        if (!appOpened && !document.hidden) {
+          showNotInstalledState();
+        }
+      }, 1800);
+    } else {
+      showNotInstalledState();
+    }
+  </script>
+</body>
+</html>
